@@ -76,10 +76,20 @@ function validateCPTRow(
 
   // Validate that all declared states are present in probabilities
   for (const state of node.states) {
-    if (!(state in row.probabilities)) {
+    if (!Object.prototype.hasOwnProperty.call(row.probabilities, state)) {
       throw new Error(
         `CPT validation error — Node "${node.id}", row ${rowIndex}: ` +
         `Missing probability for state "${state}".`,
+      );
+    }
+  }
+
+  // Reject probability keys that are not declared node states
+  for (const state of Object.keys(row.probabilities)) {
+    if (!node.states.includes(state)) {
+      throw new Error(
+        `CPT validation error — Node "${node.id}", row ${rowIndex}: ` +
+        `Unexpected probability state "${state}" not declared in node states.`,
       );
     }
   }
@@ -120,6 +130,24 @@ function validateNodeCPT(
   node: BayesianNode,
   network: Map<VariableId, BayesianNode>,
 ): void {
+  // Reject duplicate parent-state combinations
+  const combinations = new Set<string>();
+
+  for (const row of node.cpt) {
+    const combination = JSON.stringify(
+      node.parents.map(parentId => [parentId, row.parentStates[parentId]])
+    );
+
+    if (combinations.has(combination)) {
+      throw new Error(
+        `CPT validation error — Node "${node.id}": ` +
+        `Duplicate parent-state combination ${combination}.`,
+      );
+    }
+
+    combinations.add(combination);
+  }
+
   // Compute expected number of CPT rows = product of parent state counts
   let expectedRows = 1;
   for (const parentId of node.parents) {
@@ -225,6 +253,12 @@ export class BayesianNetwork {
 
     // Check each node has at least one state
     for (const node of nodes) {
+      if (new Set(node.states).size !== node.states.length) {
+        throw new Error(
+          `Structure error — Node "${node.id}" contains a duplicate state.`,
+        );
+      }
+
       if (node.states.length < 2) {
         throw new Error(
           `Structure error — Node "${node.id}" must have at least 2 states, ` +

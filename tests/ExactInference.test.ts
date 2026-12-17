@@ -129,6 +129,52 @@ describe('BayesianNetwork — CPT validation', () => {
     expect(() => new BayesianNetwork([parent, child])).toThrow(/Expected 2 CPT row/);
   });
 
+  it('rejects duplicate states within a node', () => {
+    const badNode: BayesianNode = {
+      id: 'X', label: 'X', states: ['A', 'A'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { A: 1.0 } }],
+    };
+    expect(() => new BayesianNetwork([badNode])).toThrow(/duplicate state/i);
+  });
+
+  it('rejects duplicate CPT parent-state combinations', () => {
+    const parent: BayesianNode = {
+      id: 'P', label: 'P', states: ['Yes', 'No'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { Yes: 0.5, No: 0.5 } }],
+    };
+    const child: BayesianNode = {
+      id: 'C', label: 'C', states: ['A', 'B'], parents: ['P'],
+      cpt: [
+        { parentStates: { P: 'Yes' }, probabilities: { A: 0.7, B: 0.3 } },
+        { parentStates: { P: 'Yes' }, probabilities: { A: 0.4, B: 0.6 } },
+      ],
+    };
+    expect(() => new BayesianNetwork([parent, child])).toThrow(/duplicate.*combination/i);
+  });
+
+  it('rejects a missing CPT parent-state combination', () => {
+    const parent: BayesianNode = {
+      id: 'P', label: 'P', states: ['Yes', 'No'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { Yes: 0.5, No: 0.5 } }],
+    };
+    const child: BayesianNode = {
+      id: 'C', label: 'C', states: ['A', 'B'], parents: ['P'],
+      cpt: [
+        { parentStates: { P: 'Yes' }, probabilities: { A: 0.7, B: 0.3 } },
+        { parentStates: { P: 'Yes' }, probabilities: { A: 0.4, B: 0.6 } },
+      ],
+    };
+    expect(() => new BayesianNetwork([parent, child])).toThrow(/duplicate.*combination/i);
+  });
+
+  it('rejects probability keys not declared in the node states', () => {
+    const badNode: BayesianNode = {
+      id: 'X', label: 'X', states: ['A', 'B'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { A: 0.4, B: 0.4, C: 0.2 } }],
+    };
+    expect(() => new BayesianNetwork([badNode])).toThrow(/unexpected.*state/i);
+  });
+
   it('validates that every row in the student network CPT sums to 1', () => {
     const perfNode = studentNetwork.getNode(V.PERFORMANCE);
     for (const row of perfNode.cpt) {

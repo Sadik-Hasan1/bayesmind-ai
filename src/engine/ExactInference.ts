@@ -22,7 +22,7 @@
  * the model and its illustrative parameters reflect reality.
  *
  * TIME COMPLEXITY: O(d^n) where d = max states per variable, n = hidden vars.
- * For our 4-variable binary network this is at most 2³ = 8 worlds — trivial.
+ * For our 4-variable binary network this is at most 2⁴ = 16 complete assignments — trivial.
  */
 
 import type {
