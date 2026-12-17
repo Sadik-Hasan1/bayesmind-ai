@@ -39,3 +39,9 @@ export { approximateInference } from './ApproximateInference.ts';
 
 // Comparison utilities
 export { compareInference, compareAcrossSampleSizes } from './comparison.ts';
+
+export {
+  empiricalStudentNetwork,
+  EMPIRICAL_THRESHOLDS,
+  EMPIRICAL_VARIABLES,
+} from "./empiricalStudentNetwork.ts";

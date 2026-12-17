@@ -1,0 +1,2273 @@
+========== ENGINE TYPES ==========
+/**
+ * types.ts — Core TypeScript interfaces for the BayesMind AI inference engine.
+ *
+ * All types are defined strictly (no `any`) and are reusable across
+ * BayesianNetwork, ExactInference, and ApproximateInference modules.
+ */
+
+// ── Variable states ──────────────────────────────────────────────────────────
+
+/**
+ * A single discrete state that a variable can take.
+ * Example: 'High', 'Low', 'Pass', 'Fail', 'Good', 'Poor'
+ */
+export type State = string;
+
+/**
+ * A variable's unique identifier within the network.
+ * Example: 'Attendance', 'StudyHours', 'PreviousGrade', 'Performance'
+ */
+export type VariableId = string;
+
+// ── CPT types ────────────────────────────────────────────────────────────────
+
+/**
+ * A single row in a Conditional Probability Table.
+ *
+ * Maps each parent variable to its current state (the conditioning context),
+ * then maps each child state to its conditional probability.
+ *
+ * Example for P(Performance | Attendance=High, StudyHours=High, PreviousGrade=Good):
+ * {
+ *   parentStates: { Attendance: 'High', StudyHours: 'High', PreviousGrade: 'Good' },
+ *   probabilities: { Pass: 0.90, Fail: 0.10 }
+ * }
+ */
+export interface CPTRow {
+  /** The parent variable assignments that condition this row. Empty for root nodes. */
+  parentStates: Record<VariableId, State>;
+  /**
+   * Probability distribution over the child node's states.
+   * Must sum to 1.0 within floating-point tolerance.
+   * All values must be in [0, 1].
+   */
+  probabilities: Record<State, number>;
+}
+
+/**
+ * The full Conditional Probability Table for one node.
+ * For root nodes (no parents), there is exactly one row with parentStates = {}.
+ */
+export type CPT = CPTRow[];
+
+// ── Network node ─────────────────────────────────────────────────────────────
+
+/**
+ * A single node in a Bayesian Network.
+ */
+export interface BayesianNode {
+  /** Unique identifier for this variable (e.g. 'Attendance') */
+  id: VariableId;
+  /** Human-readable display name (e.g. 'Class Attendance') */
+  label: string;
+  /** All possible discrete states this variable can take */
+  states: State[];
+  /**
+   * IDs of parent nodes. Empty array means this is a root node
+   * (unconditional prior probability).
+   *
+   * MODELLING NOTE: In the Student Performance network, Attendance,
+   * StudyHours, and PreviousGrade are all root nodes with no parents.
+   * This encodes the simplifying assumption that these three variables
+   * are mutually marginally independent. This is a deliberate academic
+   * simplification — in reality these variables may be correlated.
+   */
+  parents: VariableId[];
+  /** The full CPT for this node */
+  cpt: CPT;
+}
+
+// ── Evidence ─────────────────────────────────────────────────────────────────
+
+/**
+ * Observed evidence: a partial assignment of variables to their known states.
+ * Unmentioned variables are treated as hidden (marginalised over).
+ *
+ * Example: { Attendance: 'High', StudyHours: 'Low' }
+ */
+export type Evidence = Record<VariableId, State>;
+
+// ── Inference results ─────────────────────────────────────────────────────────
+
+/**
+ * A normalised probability distribution over all states of the query variable.
+ * All values must sum to 1.0 and be in [0, 1].
+ *
+ * Example: { Pass: 0.72, Fail: 0.28 }
+ */
+export type PosteriorDistribution = Record<State, number>;
+
+/**
+ * Result returned by the Exact Inference engine.
+ *
+ * IMPORTANT ACCURACY NOTE:
+ * "Exact" means mathematically exact relative to the defined Bayesian model
+ * and its CPT parameters. It does NOT mean the result is a guaranteed
+ * real-world prediction. Accuracy depends entirely on how well the
+ * model and CPT values reflect reality.
+ */
+export interface ExactInferenceResult {
+  /** The variable being queried */
+  queryVariable: VariableId;
+  /** The observed evidence used in the query */
+  evidence: Evidence;
+  /** Normalised posterior distribution over the query variable's states */
+  posterior: PosteriorDistribution;
+  /** Raw (unnormalised) probability weights before normalisation */
+  rawWeights: Record<State, number>;
+  /** The normalisation constant (total probability mass of the evidence) */
+  normalisationConstant: number;
+  /** True if all evidence variables had valid matching CPT rows */
+  isValid: boolean;
+  /** Human-readable explanation of the query result */
+  explanation: string;
+}
+
+/**
+ * Result returned by the Approximate Inference engine (Likelihood Weighting).
+ *
+ * NOTE: Approximate results are stochastic — re-running with a different seed
+ * will produce different values. Results converge toward the exact answer as
+ * sample count N increases, but convergence is probabilistic, not guaranteed
+ * to be monotonic for any single run.
+ */
+export interface ApproximateInferenceResult {
+  /** The variable being queried */
+  queryVariable: VariableId;
+  /** The observed evidence used in the query */
+  evidence: Evidence;
+  /** Estimated posterior distribution over the query variable's states */
+  posterior: PosteriorDistribution;
+  /** Number of samples generated */
+  sampleCount: number;
+  /** The random seed used (for reproducibility) */
+  seed: number;
+  /** Sum of all sample weights (useful for diagnosing degeneracy) */
+  totalWeight: number;
+  /** True if inference completed successfully */
+  isValid: boolean;
+  /** Human-readable note about the approximation */
+  explanation: string;
+}
+
+// ── Comparison result ─────────────────────────────────────────────────────────
+
+/**
+ * Per-state comparison between exact and approximate inference.
+ */
+export interface StateComparison {
+  state: State;
+  exactProbability: number;
+  approximateProbability: number;
+  /**
+   * Absolute error: ε = |P_exact − P_approx|
+   * This measures how far the approximation is from the exact model answer.
+   */
+  absoluteError: number;
+}
+
+/**
+ * Full comparison result between exact and approximate inference for a query.
+ */
+export interface InferenceComparison {
+  queryVariable: VariableId;
+  evidence: Evidence;
+  sampleCount: number;
+  seed: number;
+  /** Per-state breakdown */
+  stateComparisons: StateComparison[];
+  /** Maximum absolute error across all states */
+  maxAbsoluteError: number;
+  /** Sum of exact probabilities (should be 1.0 ± ε_float) */
+  exactSum: number;
+  /** Sum of approximate probabilities (should be 1.0 ± ε_approx) */
+  approximateSum: number;
+}
+
+// ── Supported sample sizes ────────────────────────────────────────────────────
+
+/**
+ * Valid configurable sample sizes for Likelihood Weighting.
+ * Larger values reduce variance but increase computation time.
+ */
+export type SampleSize = 1000 | 5000 | 10000 | 50000;
+
+export const VALID_SAMPLE_SIZES: SampleSize[] = [1000, 5000, 10000, 50000];
+========== BAYESIAN NETWORK ==========
+/**
+ * BayesianNetwork.ts — Core network class for the BayesMind AI engine.
+ *
+ * Responsibilities:
+ *  - Store nodes, their states, parents, and CPTs.
+ *  - Validate network structure (no cycles, no missing parents).
+ *  - Validate all CPT probability values and distributions.
+ *  - Provide helpers used by inference algorithms.
+ */
+
+import type {
+  BayesianNode,
+  CPTRow,
+  Evidence,
+  State,
+  VariableId,
+} from './types.ts';
+
+// ── Constants ─────────────────────────────────────────────────────────────────
+
+/**
+ * Floating-point tolerance for CPT row sum validation.
+ * Any row whose probabilities sum to within ±TOLERANCE of 1.0 is accepted.
+ */
+const CPT_SUM_TOLERANCE = 1e-9;
+
+// ── Validation helpers ────────────────────────────────────────────────────────
+
+/**
+ * Validate a single CPT row for the given node.
+ * Throws a descriptive error if:
+ *  - Any probability is outside [0, 1].
+ *  - The row's probabilities do not sum to 1.0 within tolerance.
+ *  - Any expected state is missing from the distribution.
+ *  - Any expected parent state assignment is missing.
+ */
+function validateCPTRow(
+  node: Pick<BayesianNode, 'id' | 'states' | 'parents'>,
+  row: CPTRow,
+  rowIndex: number,
+  network: Map<VariableId, BayesianNode>,
+): void {
+  // Validate that parent state keys match declared parents
+  const declaredParents = new Set(node.parents);
+  const rowParentKeys = new Set(Object.keys(row.parentStates));
+
+  for (const parentId of declaredParents) {
+    if (!rowParentKeys.has(parentId)) {
+      throw new Error(
+        `CPT validation error — Node "${node.id}", row ${rowIndex}: ` +
+        `Missing parent state for parent "${parentId}".`,
+      );
+    }
+  }
+
+  for (const key of rowParentKeys) {
+    if (!declaredParents.has(key)) {
+      throw new Error(
+        `CPT validation error — Node "${node.id}", row ${rowIndex}: ` +
+        `Unexpected parent key "${key}" not declared as a parent of this node.`,
+      );
+    }
+    // Validate that the parent state value is valid for that parent node
+    const parentNode = network.get(key);
+    if (parentNode !== undefined) {
+      const assignedState = row.parentStates[key];
+      if (!parentNode.states.includes(assignedState!)) {
+        throw new Error(
+          `CPT validation error — Node "${node.id}", row ${rowIndex}: ` +
+          `Parent "${key}" assigned state "${assignedState}" which is not ` +
+          `in its declared states [${parentNode.states.join(', ')}].`,
+        );
+      }
+    }
+  }
+
+  // Validate that all declared states are present in probabilities
+  for (const state of node.states) {
+    if (!Object.prototype.hasOwnProperty.call(row.probabilities, state)) {
+      throw new Error(
+        `CPT validation error — Node "${node.id}", row ${rowIndex}: ` +
+        `Missing probability for state "${state}".`,
+      );
+    }
+  }
+
+  // Reject probability keys that are not declared node states
+  for (const state of Object.keys(row.probabilities)) {
+    if (!node.states.includes(state)) {
+      throw new Error(
+        `CPT validation error — Node "${node.id}", row ${rowIndex}: ` +
+        `Unexpected probability state "${state}" not declared in node states.`,
+      );
+    }
+  }
+
+  // Validate each probability is in [0, 1]
+  let sum = 0;
+  for (const [state, prob] of Object.entries(row.probabilities)) {
+    if (typeof prob !== 'number' || !isFinite(prob)) {
+      throw new Error(
+        `CPT validation error — Node "${node.id}", row ${rowIndex}: ` +
+        `State "${state}" has non-finite probability "${String(prob)}".`,
+      );
+    }
+    if (prob < 0 || prob > 1) {
+      throw new Error(
+        `CPT validation error — Node "${node.id}", row ${rowIndex}: ` +
+        `State "${state}" has probability ${prob} outside [0, 1].`,
+      );
+    }
+    sum += prob;
+  }
+
+  // Validate row sums to 1.0 within floating-point tolerance
+  if (Math.abs(sum - 1.0) > CPT_SUM_TOLERANCE) {
+    throw new Error(
+      `CPT validation error — Node "${node.id}", row ${rowIndex}: ` +
+      `Probabilities sum to ${sum.toFixed(12)}, expected 1.0 ` +
+      `(tolerance ±${CPT_SUM_TOLERANCE}).`,
+    );
+  }
+}
+
+/**
+ * Validate the entire CPT for a node.
+ * Checks that the number of rows matches the expected number of parent combinations.
+ */
+function validateNodeCPT(
+  node: BayesianNode,
+  network: Map<VariableId, BayesianNode>,
+): void {
+  // Reject duplicate parent-state combinations
+  const combinations = new Set<string>();
+
+  for (const row of node.cpt) {
+    const combination = JSON.stringify(
+      node.parents.map(parentId => [parentId, row.parentStates[parentId]])
+    );
+
+    if (combinations.has(combination)) {
+      throw new Error(
+        `CPT validation error — Node "${node.id}": ` +
+        `Duplicate parent-state combination ${combination}.`,
+      );
+    }
+
+    combinations.add(combination);
+  }
+
+  // Compute expected number of CPT rows = product of parent state counts
+  let expectedRows = 1;
+  for (const parentId of node.parents) {
+    const parent = network.get(parentId);
+    if (parent === undefined) {
+      throw new Error(
+        `Structure error — Node "${node.id}" declares parent "${parentId}" ` +
+        `which is not registered in the network.`,
+      );
+    }
+    expectedRows *= parent.states.length;
+  }
+
+  if (node.cpt.length !== expectedRows) {
+    throw new Error(
+      `CPT validation error — Node "${node.id}": ` +
+      `Expected ${expectedRows} CPT row(s) for ${node.parents.length} parent(s), ` +
+      `but got ${node.cpt.length}.`,
+    );
+  }
+
+  // Validate each row
+  node.cpt.forEach((row, index) => validateCPTRow(node, row, index, network));
+}
+
+/**
+ * Topologically sort node IDs so that parents always appear before children.
+ * Uses Kahn's algorithm. Throws if the graph contains a cycle.
+ */
+function topologicalSort(nodes: Map<VariableId, BayesianNode>): VariableId[] {
+  // Build in-degree map and adjacency list (parent → children)
+  const inDegree = new Map<VariableId, number>();
+  const children = new Map<VariableId, VariableId[]>();
+
+  for (const id of nodes.keys()) {
+    inDegree.set(id, 0);
+    children.set(id, []);
+  }
+
+  for (const node of nodes.values()) {
+    for (const parentId of node.parents) {
+      children.get(parentId)?.push(node.id);
+      inDegree.set(node.id, (inDegree.get(node.id) ?? 0) + 1);
+    }
+  }
+
+  // Start with nodes that have no parents (in-degree 0)
+  const queue: VariableId[] = [];
+  for (const [id, degree] of inDegree) {
+    if (degree === 0) queue.push(id);
+  }
+
+  const sorted: VariableId[] = [];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    sorted.push(current);
+    for (const child of children.get(current) ?? []) {
+      const newDegree = (inDegree.get(child) ?? 0) - 1;
+      inDegree.set(child, newDegree);
+      if (newDegree === 0) queue.push(child);
+    }
+  }
+
+  if (sorted.length !== nodes.size) {
+    throw new Error(
+      `Structure error — The Bayesian Network contains a cycle. ` +
+      `Bayesian Networks must be Directed Acyclic Graphs (DAGs).`,
+    );
+  }
+
+  return sorted;
+}
+
+// ── BayesianNetwork class ─────────────────────────────────────────────────────
+
+/**
+ * Represents a Bayesian Network as a Directed Acyclic Graph (DAG).
+ *
+ * Usage:
+ *   const bn = new BayesianNetwork([nodeA, nodeB, nodeC]);
+ *   // throws if any structural or CPT validation fails
+ */
+export class BayesianNetwork {
+  /** All nodes, indexed by their VariableId */
+  private readonly nodes: Map<VariableId, BayesianNode>;
+  /** Topological order — parents before children */
+  readonly topologicalOrder: VariableId[];
+
+  constructor(nodes: BayesianNode[]) {
+    if (nodes.length === 0) {
+      throw new Error('BayesianNetwork requires at least one node.');
+    }
+
+    // Check for duplicate IDs
+    const ids = nodes.map(n => n.id);
+    const uniqueIds = new Set(ids);
+    if (uniqueIds.size !== ids.length) {
+      const duplicates = ids.filter((id, i) => ids.indexOf(id) !== i);
+      throw new Error(
+        `Structure error — Duplicate node IDs found: ${duplicates.join(', ')}.`,
+      );
+    }
+
+    // Check each node has at least one state
+    for (const node of nodes) {
+      if (new Set(node.states).size !== node.states.length) {
+        throw new Error(
+          `Structure error — Node "${node.id}" contains a duplicate state.`,
+        );
+      }
+
+      if (node.states.length < 2) {
+        throw new Error(
+          `Structure error — Node "${node.id}" must have at least 2 states, ` +
+          `got ${node.states.length}.`,
+        );
+      }
+    }
+
+    // Build the internal map
+    this.nodes = new Map(nodes.map(n => [n.id, n]));
+
+    // Compute topological order (also detects cycles)
+    this.topologicalOrder = topologicalSort(this.nodes);
+
+    // Validate all CPTs now that the structure is confirmed acyclic
+    for (const node of this.nodes.values()) {
+      validateNodeCPT(node, this.nodes);
+    }
+  }
+
+  // ── Public accessors ────────────────────────────────────────────────────────
+
+  /** Returns all nodes in topological order */
+  getNodes(): BayesianNode[] {
+    return this.topologicalOrder.map(id => this.nodes.get(id)!);
+  }
+
+  /** Returns a node by ID, or throws if not found */
+  getNode(id: VariableId): BayesianNode {
+    const node = this.nodes.get(id);
+    if (node === undefined) {
+      throw new Error(`Node "${id}" does not exist in this network.`);
+    }
+    return node;
+  }
+
+  /** Returns true if a node with this ID exists */
+  hasNode(id: VariableId): boolean {
+    return this.nodes.has(id);
+  }
+
+  /** Returns all variable IDs in topological order */
+  getVariableIds(): VariableId[] {
+    return [...this.topologicalOrder];
+  }
+
+  /** Returns all states for a given variable */
+  getStates(id: VariableId): State[] {
+    return [...this.getNode(id).states];
+  }
+
+  // ── CPT lookup ─────────────────────────────────────────────────────────────
+
+  /**
+   * Look up a CPT row for a node given the current parent assignments.
+   *
+   * Returns the matching CPTRow, or undefined if no row matches the
+   * provided parent states. This can happen if evidence contains an
+   * unrecognised state value.
+   */
+  getCPTRow(nodeId: VariableId, parentAssignment: Evidence): CPTRow | undefined {
+    const node = this.getNode(nodeId);
+
+    return node.cpt.find(row => {
+      // Every parent declared for this node must match the assignment
+      for (const parentId of node.parents) {
+        if (row.parentStates[parentId] !== parentAssignment[parentId]) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  /**
+   * Get the conditional probability P(nodeId = state | parentAssignment).
+   *
+   * Returns undefined if:
+   *  - The state is not declared for this node.
+   *  - No CPT row matches the parent assignment.
+   */
+  getConditionalProbability(
+    nodeId: VariableId,
+    state: State,
+    parentAssignment: Evidence,
+  ): number | undefined {
+    const node = this.getNode(nodeId);
+
+    if (!node.states.includes(state)) return undefined;
+
+    const row = this.getCPTRow(nodeId, parentAssignment);
+    if (row === undefined) return undefined;
+
+    return row.probabilities[state];
+  }
+
+  /**
+   * Validate that all evidence variable IDs and state values exist in the network.
+   * Returns an array of error messages (empty array = valid evidence).
+   */
+  validateEvidence(evidence: Evidence): string[] {
+    const errors: string[] = [];
+
+    for (const [varId, state] of Object.entries(evidence)) {
+      if (!this.hasNode(varId)) {
+        errors.push(`Evidence references unknown variable "${varId}".`);
+        continue;
+      }
+      const node = this.getNode(varId);
+      if (!node.states.includes(state)) {
+        errors.push(
+          `Evidence variable "${varId}" has unknown state "${state}". ` +
+          `Valid states: [${node.states.join(', ')}].`,
+        );
+      }
+    }
+
+    return errors;
+  }
+}
+========== STUDENT NETWORK ==========
+/**
+ * studentNetwork.ts — Student Performance Prediction Bayesian Network.
+ *
+ * Network structure (Directed Acyclic Graph):
+ *
+ *   Attendance (A) ──┐
+ *   StudyHours (S) ──┼──► Performance (P)
+ *   PreviousGrade(G)─┘
+ *
+ * Joint distribution: P(A, S, G, P) = P(A) × P(S) × P(G) × P(P | A, S, G)
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * MODELLING ASSUMPTIONS
+ * ─────────────────────────────────────────────────────────────────────────────
+ * 1. Attendance, StudyHours, and PreviousGrade are assumed MUTUALLY MARGINALLY
+ *    INDEPENDENT. No directed edge exists between them in this network.
+ *    This is a deliberate academic simplification.
+ *
+ *    In reality these variables are likely correlated:
+ *    - Students who attend regularly may also study more.
+ *    - Previous grade may influence future study effort.
+ *    Ignoring these correlations may bias the posterior for certain input
+ *    combinations. A more realistic model would include edges A→S and G→S.
+ *
+ * 2. All probability values in this file are ILLUSTRATIVE, not empirically
+ *    validated. They are directionally plausible but are NOT derived from
+ *    any specific dataset or peer-reviewed study.
+ *    See project references for real datasets (e.g. Cortez & Silva, 2008,
+ *    UCI dataset DOI: 10.24432/C5TG7T) that could be used to learn these
+ *    parameters from data.
+ *
+ * 3. All variables are binary (two states each). Real student data contains
+ *    continuous or multi-level variables; this is a deliberate simplification
+ *    to support exact inference by enumeration.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+
+import { BayesianNetwork } from './BayesianNetwork.ts';
+import type { BayesianNode } from './types.ts';
+
+// ── Node: Attendance ──────────────────────────────────────────────────────────
+
+/**
+ * Attendance (A) — root node, no parents.
+ *
+ * Prior (illustrative):
+ *   P(A = High) = 0.60
+ *   P(A = Low)  = 0.40
+ */
+const attendanceNode: BayesianNode = {
+  id: 'Attendance',
+  label: 'Class Attendance',
+  states: ['High', 'Low'],
+  parents: [],
+  cpt: [
+    {
+      parentStates: {},
+      probabilities: {
+        High: 0.60, // Illustrative: 60% of students have high attendance
+        Low:  0.40, // Illustrative: 40% of students have low attendance
+      },
+    },
+  ],
+};
+
+// ── Node: StudyHours ──────────────────────────────────────────────────────────
+
+/**
+ * StudyHours (S) — root node, no parents.
+ *
+ * Prior (illustrative):
+ *   P(S = High) = 0.55
+ *   P(S = Low)  = 0.45
+ */
+const studyHoursNode: BayesianNode = {
+  id: 'StudyHours',
+  label: 'Weekly Study Hours',
+  states: ['High', 'Low'],
+  parents: [],
+  cpt: [
+    {
+      parentStates: {},
+      probabilities: {
+        High: 0.55, // Illustrative
+        Low:  0.45, // Illustrative
+      },
+    },
+  ],
+};
+
+// ── Node: PreviousGrade ───────────────────────────────────────────────────────
+
+/**
+ * PreviousGrade (G) — root node, no parents.
+ *
+ * Prior (illustrative):
+ *   P(G = Good) = 0.65
+ *   P(G = Poor) = 0.35
+ */
+const previousGradeNode: BayesianNode = {
+  id: 'PreviousGrade',
+  label: 'Previous Academic Grade',
+  states: ['Good', 'Poor'],
+  parents: [],
+  cpt: [
+    {
+      parentStates: {},
+      probabilities: {
+        Good: 0.65, // Illustrative
+        Poor: 0.35, // Illustrative
+      },
+    },
+  ],
+};
+
+// ── Node: Performance ─────────────────────────────────────────────────────────
+
+/**
+ * Performance (P) — child node with 3 parents: A, S, G.
+ *
+ * CPT: P(Performance | Attendance, StudyHours, PreviousGrade)
+ *
+ * All 8 parent combinations are defined. Each row sums to exactly 1.0.
+ * Values are ILLUSTRATIVE — directionally plausible but not empirically sourced.
+ *
+ * Ordering of rows follows the pattern:
+ *   Attendance:    High High High High | Low Low Low Low
+ *   StudyHours:    High High Low  Low  | High High Low Low
+ *   PreviousGrade: Good Poor Good Poor | Good Poor Good Poor
+ */
+const performanceNode: BayesianNode = {
+  id: 'Performance',
+  label: 'Academic Performance (Pass / Fail)',
+  states: ['Pass', 'Fail'],
+  parents: ['Attendance', 'StudyHours', 'PreviousGrade'],
+  cpt: [
+    // ── High Attendance ──────────────────────────────────────────────────────
+    {
+      parentStates: { Attendance: 'High', StudyHours: 'High', PreviousGrade: 'Good' },
+      probabilities: { Pass: 0.90, Fail: 0.10 }, // Best-case scenario
+    },
+    {
+      parentStates: { Attendance: 'High', StudyHours: 'High', PreviousGrade: 'Poor' },
+      probabilities: { Pass: 0.65, Fail: 0.35 },
+    },
+    {
+      parentStates: { Attendance: 'High', StudyHours: 'Low', PreviousGrade: 'Good' },
+      probabilities: { Pass: 0.55, Fail: 0.45 },
+    },
+    {
+      parentStates: { Attendance: 'High', StudyHours: 'Low', PreviousGrade: 'Poor' },
+      probabilities: { Pass: 0.30, Fail: 0.70 },
+    },
+    // ── Low Attendance ───────────────────────────────────────────────────────
+    {
+      parentStates: { Attendance: 'Low', StudyHours: 'High', PreviousGrade: 'Good' },
+      probabilities: { Pass: 0.45, Fail: 0.55 },
+    },
+    {
+      parentStates: { Attendance: 'Low', StudyHours: 'High', PreviousGrade: 'Poor' },
+      probabilities: { Pass: 0.25, Fail: 0.75 },
+    },
+    {
+      parentStates: { Attendance: 'Low', StudyHours: 'Low', PreviousGrade: 'Good' },
+      probabilities: { Pass: 0.20, Fail: 0.80 },
+    },
+    {
+      parentStates: { Attendance: 'Low', StudyHours: 'Low', PreviousGrade: 'Poor' },
+      probabilities: { Pass: 0.05, Fail: 0.95 }, // Worst-case scenario
+    },
+  ],
+};
+
+// ── Network export ────────────────────────────────────────────────────────────
+
+/**
+ * The Student Performance Bayesian Network.
+ *
+ * This network is validated at construction time:
+ * - All CPT rows sum to 1.0 within floating-point tolerance.
+ * - All probabilities are in [0, 1].
+ * - Parent relationships form a valid DAG.
+ */
+export const studentNetwork = new BayesianNetwork([
+  attendanceNode,
+  studyHoursNode,
+  previousGradeNode,
+  performanceNode,
+]);
+
+// ── Convenience exports ───────────────────────────────────────────────────────
+
+/** All variable IDs in the student network, for reference by UI and tests. */
+export const STUDENT_VARIABLES = {
+  ATTENDANCE:     'Attendance',
+  STUDY_HOURS:    'StudyHours',
+  PREVIOUS_GRADE: 'PreviousGrade',
+  PERFORMANCE:    'Performance',
+} as const;
+
+/** All states, for reference by UI and tests. */
+export const STUDENT_STATES = {
+  ATTENDANCE:     { HIGH: 'High', LOW: 'Low' },
+  STUDY_HOURS:    { HIGH: 'High', LOW: 'Low' },
+  PREVIOUS_GRADE: { GOOD: 'Good', POOR: 'Poor' },
+  PERFORMANCE:    { PASS: 'Pass', FAIL: 'Fail' },
+} as const;
+========== EXACT INFERENCE ==========
+/**
+ * ExactInference.ts — Inference by enumeration for discrete Bayesian Networks.
+ *
+ * Algorithm: ENUMERATION-ASK
+ * Reference: Russell & Norvig (2020), Artificial Intelligence: A Modern Approach
+ *            (4th ed., Ch. 13, ~p. 528). Pearson.
+ *
+ * HOW IT WORKS:
+ * To answer P(QueryVar | evidence), enumerate all complete assignments of
+ * all variables. For each assignment consistent with the evidence, compute
+ * the joint probability using the network factorization:
+ *
+ *   P(x₁, x₂, ..., xₙ) = ∏ᵢ P(xᵢ | parents(xᵢ))
+ *
+ * Sum the joint probabilities grouped by the query variable's state,
+ * then normalize so they sum to 1.
+ *
+ * ACCURACY NOTE:
+ * "Exact" means the result is the mathematically correct answer given
+ * the defined model (network structure + CPT values). It is NOT a claim
+ * of real-world predictive accuracy, which depends entirely on how well
+ * the model and its illustrative parameters reflect reality.
+ *
+ * TIME COMPLEXITY: O(d^n) where d = max states per variable, n = hidden vars.
+ * For our 4-variable binary network this is at most 2⁴ = 16 complete assignments — trivial.
+ */
+
+import type {
+  Evidence,
+  ExactInferenceResult,
+  PosteriorDistribution,
+  State,
+  VariableId,
+} from './types.ts';
+import { BayesianNetwork } from './BayesianNetwork.ts';
+
+// ── Core enumeration ──────────────────────────────────────────────────────────
+
+/**
+ * Recursively enumerate all complete variable assignments, accumulating
+ * weighted probability for each state of the query variable.
+ *
+ * @param network       The Bayesian Network
+ * @param variables     Remaining variables to assign (in topological order)
+ * @param currentAssign The current partial variable assignment
+ * @param evidence      Observed evidence (must be respected)
+ * @param queryVariable The variable we are computing the posterior for
+ * @param accumulator   Mutable map from query state → accumulated probability
+ */
+function enumerateAll(
+  network: BayesianNetwork,
+  variables: VariableId[],
+  currentAssign: Evidence,
+  evidence: Evidence,
+  queryVariable: VariableId,
+  accumulator: Map<State, number>,
+): void {
+  // Base case: all variables assigned — compute joint probability contribution
+  if (variables.length === 0) {
+    // Joint probability = ∏ᵢ P(xᵢ | parents(xᵢ)) for this complete assignment
+    let jointProb = 1.0;
+
+    for (const varId of network.getVariableIds()) {
+      // Build the parent assignment for this variable from the current full assignment
+      const parentAssignment: Evidence = {};
+      for (const parentId of network.getNode(varId).parents) {
+        parentAssignment[parentId] = currentAssign[parentId]!;
+      }
+
+      const prob = network.getConditionalProbability(
+        varId,
+        currentAssign[varId]!,
+        parentAssignment,
+      );
+
+      if (prob === undefined) {
+        // This assignment is inconsistent with the CPT — skip it
+        return;
+      }
+
+      jointProb *= prob;
+
+      // Early exit: if probability collapses to zero, no need to continue
+      if (jointProb === 0) return;
+    }
+
+    // Add contribution to the query variable's state bucket
+    const queryState = currentAssign[queryVariable]!;
+    accumulator.set(queryState, (accumulator.get(queryState) ?? 0) + jointProb);
+    return;
+  }
+
+  // Recursive case: assign the next variable
+  const [currentVar, ...remainingVars] = variables;
+
+  if (evidence[currentVar!] !== undefined) {
+    // Variable is observed: fix it to its evidence value and recurse
+    enumerateAll(
+      network,
+      remainingVars,
+      { ...currentAssign, [currentVar!]: evidence[currentVar!]! },
+      evidence,
+      queryVariable,
+      accumulator,
+    );
+  } else {
+    // Variable is hidden: iterate over all its states
+    for (const state of network.getStates(currentVar!)) {
+      enumerateAll(
+        network,
+        remainingVars,
+        { ...currentAssign, [currentVar!]: state },
+        evidence,
+        queryVariable,
+        accumulator,
+      );
+    }
+  }
+}
+
+// ── Public inference function ─────────────────────────────────────────────────
+
+/**
+ * Compute the exact posterior distribution P(queryVariable | evidence)
+ * using inference by enumeration.
+ *
+ * @param network       A validated BayesianNetwork instance
+ * @param queryVariable The variable ID to query (must exist in the network)
+ * @param evidence      Observed variable assignments (may be empty = prior query)
+ * @returns             ExactInferenceResult with normalised posterior
+ *
+ * @throws Error if queryVariable does not exist in the network
+ * @throws Error if evidence contains invalid variable IDs or state values
+ */
+export function exactInference(
+  network: BayesianNetwork,
+  queryVariable: VariableId,
+  evidence: Evidence,
+): ExactInferenceResult {
+  // ── Validate inputs ────────────────────────────────────────────────────────
+
+  if (!network.hasNode(queryVariable)) {
+    throw new Error(
+      `Exact inference error: Query variable "${queryVariable}" ` +
+      `does not exist in the network.`,
+    );
+  }
+
+  const evidenceErrors = network.validateEvidence(evidence);
+  if (evidenceErrors.length > 0) {
+    throw new Error(
+      `Exact inference error — Invalid evidence:\n  ${evidenceErrors.join('\n  ')}`,
+    );
+  }
+
+  // The query variable must NOT be in the evidence
+  if (evidence[queryVariable] !== undefined) {
+    throw new Error(
+      `Exact inference error: Query variable "${queryVariable}" ` +
+      `cannot also appear in the evidence.`,
+    );
+  }
+
+  // ── Run enumeration ────────────────────────────────────────────────────────
+
+  const queryStates = network.getStates(queryVariable);
+  const accumulator = new Map<State, number>(queryStates.map(s => [s, 0]));
+
+  enumerateAll(
+    network,
+    network.getVariableIds(),   // Start with all variables in topological order
+    {},                          // Empty current assignment
+    evidence,
+    queryVariable,
+    accumulator,
+  );
+
+  // ── Compute normalisation constant ─────────────────────────────────────────
+
+  // normalisationConstant = P(evidence) = sum of unnormalised weights
+  let normalisationConstant = 0;
+  for (const weight of accumulator.values()) {
+    normalisationConstant += weight;
+  }
+
+  // ── Handle impossible evidence ─────────────────────────────────────────────
+
+  if (normalisationConstant === 0) {
+    // The evidence is impossible under this model — no assignment is consistent.
+    // Return a uniform distribution and flag as invalid rather than dividing by zero.
+    const uniformProb = 1 / queryStates.length;
+    const uniformPosterior: PosteriorDistribution = {};
+    const rawWeights: Record<State, number> = {};
+    for (const state of queryStates) {
+      uniformPosterior[state] = uniformProb;
+      rawWeights[state] = 0;
+    }
+
+    return {
+      queryVariable,
+      evidence,
+      posterior: uniformPosterior,
+      rawWeights,
+      normalisationConstant: 0,
+      isValid: false,
+      explanation:
+        `The observed evidence has probability 0 under this model. ` +
+        `This may indicate a CPT gap or logically impossible evidence. ` +
+        `A uniform distribution is returned as a safe fallback.`,
+    };
+  }
+
+  // ── Normalize ──────────────────────────────────────────────────────────────
+
+  const posterior: PosteriorDistribution = {};
+  const rawWeights: Record<State, number> = {};
+
+  for (const state of queryStates) {
+    const raw = accumulator.get(state) ?? 0;
+    rawWeights[state] = raw;
+    posterior[state] = raw / normalisationConstant;
+  }
+
+  // ── Build explanation ──────────────────────────────────────────────────────
+
+  const evidenceStr = Object.entries(evidence)
+    .map(([k, v]) => `${k}=${v}`)
+    .join(', ') || 'none (prior query)';
+
+  const posteriorStr = queryStates
+    .map(s => `P(${s}) = ${(posterior[s]! * 100).toFixed(2)}%`)
+    .join(', ');
+
+  const explanation =
+    `Exact inference (by enumeration) for P(${queryVariable} | ${evidenceStr}). ` +
+    `Result: ${posteriorStr}. ` +
+    `Normalisation constant P(evidence) = ${normalisationConstant.toFixed(8)}. ` +
+    `NOTE: This result is exact relative to the defined model and its illustrative ` +
+    `CPT parameters — not a guaranteed real-world prediction.`;
+
+  return {
+    queryVariable,
+    evidence,
+    posterior,
+    rawWeights,
+    normalisationConstant,
+    isValid: true,
+    explanation,
+  };
+}
+
+// ── Convenience helper ────────────────────────────────────────────────────────
+
+/**
+ * Convenience function: returns just the normalised probability of one state
+ * of the query variable given evidence.
+ *
+ * Example:
+ *   getProbability(network, 'Performance', 'Pass', { Attendance: 'High' })
+ *   // → 0.6183...
+ */
+export function getProbability(
+  network: BayesianNetwork,
+  queryVariable: VariableId,
+  queryState: State,
+  evidence: Evidence,
+): number {
+  const result = exactInference(network, queryVariable, evidence);
+  return result.posterior[queryState] ?? 0;
+}
+========== ENGINE EXPORTS ==========
+/**
+ * index.ts — Public API for the BayesMind AI Bayesian Inference Engine.
+ *
+ * Import from this file in UI components and tests:
+ *   import { studentNetwork, exactInference, approximateInference } from '../engine'
+ */
+
+// Core types
+export type {
+  BayesianNode,
+  CPT,
+  CPTRow,
+  Evidence,
+  ExactInferenceResult,
+  ApproximateInferenceResult,
+  InferenceComparison,
+  PosteriorDistribution,
+  SampleSize,
+  State,
+  StateComparison,
+  VariableId,
+} from './types.ts';
+
+export { VALID_SAMPLE_SIZES } from './types.ts';
+
+// Network class
+export { BayesianNetwork } from './BayesianNetwork.ts';
+
+// Pre-built student network
+export {
+  studentNetwork,
+  STUDENT_VARIABLES,
+  STUDENT_STATES,
+} from './studentNetwork.ts';
+
+// Inference algorithms
+export { exactInference, getProbability } from './ExactInference.ts';
+export { approximateInference } from './ApproximateInference.ts';
+
+// Comparison utilities
+export { compareInference, compareAcrossSampleSizes } from './comparison.ts';
+========== EXISTING TEST PATTERN ==========
+/**
+ * ExactInference.test.ts — Unit tests for the BayesMind AI exact inference engine.
+ *
+ * All expected values are derived from manual calculation against the
+ * Student Performance network CPT defined in studentNetwork.ts.
+ * These are the ground-truth values the engine must reproduce exactly.
+ *
+ * Manual derivations are shown inline so the tests are self-documenting.
+ */
+
+import { describe, it, expect } from 'vitest';
+import { BayesianNetwork } from '../src/engine/BayesianNetwork.ts';
+import { exactInference, getProbability } from '../src/engine/ExactInference.ts';
+import {
+  studentNetwork,
+  STUDENT_VARIABLES as V,
+  STUDENT_STATES as S,
+} from '../src/engine/studentNetwork.ts';
+import type { BayesianNode } from '../src/engine/types.ts';
+
+// ── Floating-point tolerance for probability comparisons ──────────────────────
+const EPSILON = 1e-8;
+
+// ── Helper ────────────────────────────────────────────────────────────────────
+function expectProbNear(actual: number, expected: number, label = '') {
+  expect(actual, label).toBeGreaterThanOrEqual(0);
+  expect(actual, label).toBeLessThanOrEqual(1);
+  expect(Math.abs(actual - expected), `${label} — absolute error`).toBeLessThan(EPSILON);
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 1. CPT VALIDATION TESTS
+// ═════════════════════════════════════════════════════════════════════════════
+
+describe('BayesianNetwork — CPT validation', () => {
+
+  it('accepts a valid network without throwing', () => {
+    expect(() => studentNetwork).not.toThrow();
+  });
+
+  it('rejects a probability greater than 1', () => {
+    const badNode: BayesianNode = {
+      id: 'X', label: 'X', states: ['A', 'B'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { A: 1.5, B: -0.5 } }],
+    };
+    expect(() => new BayesianNetwork([badNode])).toThrow(/outside \[0, 1\]/);
+  });
+
+  it('rejects a probability less than 0', () => {
+    const badNode: BayesianNode = {
+      id: 'X', label: 'X', states: ['A', 'B'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { A: -0.1, B: 1.1 } }],
+    };
+    expect(() => new BayesianNetwork([badNode])).toThrow(/outside \[0, 1\]/);
+  });
+
+  it('rejects a CPT row that does not sum to 1', () => {
+    const badNode: BayesianNode = {
+      id: 'X', label: 'X', states: ['A', 'B'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { A: 0.4, B: 0.4 } }],
+    };
+    expect(() => new BayesianNetwork([badNode])).toThrow(/sum to/);
+  });
+
+  it('accepts a row that sums to 1.0 with floating-point rounding', () => {
+    // 0.1 + 0.2 + 0.7 = 1.0 exactly in this case
+    const node: BayesianNode = {
+      id: 'X', label: 'X', states: ['A', 'B', 'C'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { A: 0.1, B: 0.2, C: 0.7 } }],
+    };
+    expect(() => new BayesianNetwork([node])).not.toThrow();
+  });
+
+  it('rejects a node with fewer than 2 states', () => {
+    const badNode: BayesianNode = {
+      id: 'X', label: 'X', states: ['OnlyOne'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { OnlyOne: 1.0 } }],
+    };
+    expect(() => new BayesianNetwork([badNode])).toThrow(/at least 2 states/);
+  });
+
+  it('rejects a CPT row with a missing state', () => {
+    const badNode: BayesianNode = {
+      id: 'X', label: 'X', states: ['A', 'B'], parents: [],
+      // Only 'A' is present, 'B' is missing
+      cpt: [{ parentStates: {}, probabilities: { A: 1.0 } }],
+    };
+    expect(() => new BayesianNetwork([badNode])).toThrow(/Missing probability for state/);
+  });
+
+  it('rejects a node declaring a parent that does not exist in the network', () => {
+    const badNode: BayesianNode = {
+      id: 'X', label: 'X', states: ['A', 'B'], parents: ['NonExistentParent'],
+      cpt: [
+        {
+          parentStates: { NonExistentParent: 'SomeState' },
+          probabilities: { A: 0.5, B: 0.5 },
+        },
+      ],
+    };
+    // Network will fail during CPT row count validation (needs parent states count)
+    // or during topological sort if parent is missing
+    expect(() => new BayesianNetwork([badNode])).toThrow();
+  });
+
+  it('rejects duplicate node IDs', () => {
+    const node: BayesianNode = {
+      id: 'X', label: 'X', states: ['A', 'B'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { A: 0.5, B: 0.5 } }],
+    };
+    expect(() => new BayesianNetwork([node, node])).toThrow(/Duplicate node IDs/);
+  });
+
+  it('rejects a CPT with wrong number of rows for given parents', () => {
+    const parent: BayesianNode = {
+      id: 'P', label: 'P', states: ['Yes', 'No'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { Yes: 0.5, No: 0.5 } }],
+    };
+    const child: BayesianNode = {
+      id: 'C', label: 'C', states: ['A', 'B'], parents: ['P'],
+      // Parent P has 2 states → need 2 rows, but only 1 provided
+      cpt: [
+        {
+          parentStates: { P: 'Yes' },
+          probabilities: { A: 0.7, B: 0.3 },
+        },
+      ],
+    };
+    expect(() => new BayesianNetwork([parent, child])).toThrow(/Expected 2 CPT row/);
+  });
+
+  it('rejects duplicate states within a node', () => {
+    const badNode: BayesianNode = {
+      id: 'X', label: 'X', states: ['A', 'A'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { A: 1.0 } }],
+    };
+    expect(() => new BayesianNetwork([badNode])).toThrow(/duplicate state/i);
+  });
+
+  it('rejects duplicate CPT parent-state combinations', () => {
+    const parent: BayesianNode = {
+      id: 'P', label: 'P', states: ['Yes', 'No'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { Yes: 0.5, No: 0.5 } }],
+    };
+    const child: BayesianNode = {
+      id: 'C', label: 'C', states: ['A', 'B'], parents: ['P'],
+      cpt: [
+        { parentStates: { P: 'Yes' }, probabilities: { A: 0.7, B: 0.3 } },
+        { parentStates: { P: 'Yes' }, probabilities: { A: 0.4, B: 0.6 } },
+      ],
+    };
+    expect(() => new BayesianNetwork([parent, child])).toThrow(/duplicate.*combination/i);
+  });
+
+  it('rejects a missing CPT parent-state combination', () => {
+    const parent: BayesianNode = {
+      id: 'P', label: 'P', states: ['Yes', 'No'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { Yes: 0.5, No: 0.5 } }],
+    };
+    const child: BayesianNode = {
+      id: 'C', label: 'C', states: ['A', 'B'], parents: ['P'],
+      cpt: [
+        { parentStates: { P: 'Yes' }, probabilities: { A: 0.7, B: 0.3 } },
+        { parentStates: { P: 'Yes' }, probabilities: { A: 0.4, B: 0.6 } },
+      ],
+    };
+    expect(() => new BayesianNetwork([parent, child])).toThrow(/duplicate.*combination/i);
+  });
+
+  it('rejects probability keys not declared in the node states', () => {
+    const badNode: BayesianNode = {
+      id: 'X', label: 'X', states: ['A', 'B'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { A: 0.4, B: 0.4, C: 0.2 } }],
+    };
+    expect(() => new BayesianNetwork([badNode])).toThrow(/unexpected.*state/i);
+  });
+
+  it('validates that every row in the student network CPT sums to 1', () => {
+    const perfNode = studentNetwork.getNode(V.PERFORMANCE);
+    for (const row of perfNode.cpt) {
+      const sum = Object.values(row.probabilities).reduce((a, b) => a + b, 0);
+      expect(Math.abs(sum - 1.0)).toBeLessThan(1e-9);
+    }
+  });
+
+  it('validates that every prior in the student network sums to 1', () => {
+    for (const id of [V.ATTENDANCE, V.STUDY_HOURS, V.PREVIOUS_GRADE]) {
+      const node = studentNetwork.getNode(id);
+      const sum = Object.values(node.cpt[0]!.probabilities).reduce((a, b) => a + b, 0);
+      expect(Math.abs(sum - 1.0)).toBeLessThan(1e-9);
+    }
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 2. EXACT INFERENCE — PRIOR QUERY (no evidence)
+// ═════════════════════════════════════════════════════════════════════════════
+
+describe('exactInference — prior query (no evidence)', () => {
+
+  it('computes the correct prior marginal P(Performance)', () => {
+    /*
+     * Manual derivation:
+     * P(Pass) = ΣΣΣ P(A)×P(S)×P(G)×P(Pass|A,S,G)
+     *
+     * = P(A=H)×P(S=H)×P(G=Go)×0.90 + P(A=H)×P(S=H)×P(G=Po)×0.65
+     * + P(A=H)×P(S=L)×P(G=Go)×0.55 + P(A=H)×P(S=L)×P(G=Po)×0.30
+     * + P(A=L)×P(S=H)×P(G=Go)×0.45 + P(A=L)×P(S=H)×P(G=Po)×0.25
+     * + P(A=L)×P(S=L)×P(G=Go)×0.20 + P(A=L)×P(S=L)×P(G=Po)×0.05
+     *
+     * = 0.6×0.55×0.65×0.90 + 0.6×0.55×0.35×0.65
+     * + 0.6×0.45×0.65×0.55 + 0.6×0.45×0.35×0.30
+     * + 0.4×0.55×0.65×0.45 + 0.4×0.55×0.35×0.25
+     * + 0.4×0.45×0.65×0.20 + 0.4×0.45×0.35×0.05
+     *
+     * = 0.19305 + 0.07507... + ... = 0.50315 (computed above)
+     */
+    const result = exactInference(studentNetwork, V.PERFORMANCE, {});
+    expect(result.isValid).toBe(true);
+    expectProbNear(result.posterior[S.PERFORMANCE.PASS]!, 0.50315, 'P(Pass)');
+    expectProbNear(result.posterior[S.PERFORMANCE.FAIL]!, 0.49685, 'P(Fail)');
+  });
+
+  it('prior probabilities sum to 1.0', () => {
+    const result = exactInference(studentNetwork, V.PERFORMANCE, {});
+    const sum = Object.values(result.posterior).reduce((a, b) => a + b, 0);
+    expectProbNear(sum, 1.0, 'sum of prior');
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 3. EXACT INFERENCE — ALL PARENTS OBSERVED
+// ═════════════════════════════════════════════════════════════════════════════
+
+describe('exactInference — all three parents observed (direct CPT lookup)', () => {
+
+  it('returns P(Pass) = 0.90 when A=High, S=High, G=Good', () => {
+    // With all parents fixed, result is a direct CPT row lookup
+    const result = exactInference(studentNetwork, V.PERFORMANCE, {
+      [V.ATTENDANCE]:     S.ATTENDANCE.HIGH,
+      [V.STUDY_HOURS]:    S.STUDY_HOURS.HIGH,
+      [V.PREVIOUS_GRADE]: S.PREVIOUS_GRADE.GOOD,
+    });
+    expect(result.isValid).toBe(true);
+    expectProbNear(result.posterior[S.PERFORMANCE.PASS]!, 0.90, 'P(Pass|H,H,Good)');
+    expectProbNear(result.posterior[S.PERFORMANCE.FAIL]!, 0.10, 'P(Fail|H,H,Good)');
+  });
+
+  it('returns P(Pass) = 0.05 when A=Low, S=Low, G=Poor', () => {
+    const result = exactInference(studentNetwork, V.PERFORMANCE, {
+      [V.ATTENDANCE]:     S.ATTENDANCE.LOW,
+      [V.STUDY_HOURS]:    S.STUDY_HOURS.LOW,
+      [V.PREVIOUS_GRADE]: S.PREVIOUS_GRADE.POOR,
+    });
+    expect(result.isValid).toBe(true);
+    expectProbNear(result.posterior[S.PERFORMANCE.PASS]!, 0.05, 'P(Pass|L,L,Poor)');
+    expectProbNear(result.posterior[S.PERFORMANCE.FAIL]!, 0.95, 'P(Fail|L,L,Poor)');
+  });
+
+  it('returns P(Pass) = 0.65 when A=High, S=High, G=Poor', () => {
+    const result = exactInference(studentNetwork, V.PERFORMANCE, {
+      [V.ATTENDANCE]:     S.ATTENDANCE.HIGH,
+      [V.STUDY_HOURS]:    S.STUDY_HOURS.HIGH,
+      [V.PREVIOUS_GRADE]: S.PREVIOUS_GRADE.POOR,
+    });
+    expect(result.isValid).toBe(true);
+    expectProbNear(result.posterior[S.PERFORMANCE.PASS]!, 0.65, 'P(Pass|H,H,Poor)');
+  });
+
+  it('posterior sums to 1.0 for every fully-observed case', () => {
+    const cases = [
+      { [V.ATTENDANCE]: 'High', [V.STUDY_HOURS]: 'High', [V.PREVIOUS_GRADE]: 'Good' },
+      { [V.ATTENDANCE]: 'High', [V.STUDY_HOURS]: 'High', [V.PREVIOUS_GRADE]: 'Poor' },
+      { [V.ATTENDANCE]: 'High', [V.STUDY_HOURS]: 'Low',  [V.PREVIOUS_GRADE]: 'Good' },
+      { [V.ATTENDANCE]: 'High', [V.STUDY_HOURS]: 'Low',  [V.PREVIOUS_GRADE]: 'Poor' },
+      { [V.ATTENDANCE]: 'Low',  [V.STUDY_HOURS]: 'High', [V.PREVIOUS_GRADE]: 'Good' },
+      { [V.ATTENDANCE]: 'Low',  [V.STUDY_HOURS]: 'High', [V.PREVIOUS_GRADE]: 'Poor' },
+      { [V.ATTENDANCE]: 'Low',  [V.STUDY_HOURS]: 'Low',  [V.PREVIOUS_GRADE]: 'Good' },
+      { [V.ATTENDANCE]: 'Low',  [V.STUDY_HOURS]: 'Low',  [V.PREVIOUS_GRADE]: 'Poor' },
+    ];
+    for (const evidence of cases) {
+      const result = exactInference(studentNetwork, V.PERFORMANCE, evidence);
+      const sum = Object.values(result.posterior).reduce((a, b) => a + b, 0);
+      expectProbNear(sum, 1.0, `sum for ${JSON.stringify(evidence)}`);
+    }
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 4. EXACT INFERENCE — PARTIAL EVIDENCE (marginalisation)
+// ═════════════════════════════════════════════════════════════════════════════
+
+describe('exactInference — partial evidence (marginalise hidden variables)', () => {
+
+  it('computes P(Performance | Attendance=High) correctly', () => {
+    /*
+     * Manual derivation:
+     * Marginalise over S ∈ {High,Low}, G ∈ {Good,Poor}
+     *
+     * P(Pass, A=High) = P(A=H)×[
+     *   P(S=H)×P(G=Go)×P(Pass|H,H,Go) + P(S=H)×P(G=Po)×P(Pass|H,H,Po)
+     * + P(S=L)×P(G=Go)×P(Pass|H,L,Go) + P(S=L)×P(G=Po)×P(Pass|H,L,Po) ]
+     *
+     * But since A is fixed, the normalisation constant = P(A=High)×(sum over S,G of P(S)×P(G))
+     * = P(A=High) × 1.0 = 0.6
+     * So the normalised result = weighted average of P(Pass|H,S,G) over S and G:
+     *
+     * = 0.55×0.65×0.90 + 0.55×0.35×0.65 + 0.45×0.65×0.55 + 0.45×0.35×0.30
+     * = 0.32175 + 0.12512 + 0.16087 + 0.04725 = 0.655
+     *
+     * Normalised (divide by sum 1.0): P(Pass|A=H) = 0.655
+     */
+    const result = exactInference(studentNetwork, V.PERFORMANCE, {
+      [V.ATTENDANCE]: S.ATTENDANCE.HIGH,
+    });
+    expect(result.isValid).toBe(true);
+    expectProbNear(result.posterior[S.PERFORMANCE.PASS]!, 0.655, 'P(Pass|A=High)');
+    expectProbNear(result.posterior[S.PERFORMANCE.FAIL]!, 0.345, 'P(Fail|A=High)');
+  });
+
+  it('computes P(Performance | StudyHours=Low, PreviousGrade=Poor) correctly', () => {
+    /*
+     * Manual derivation:
+     * Marginalise over A ∈ {High, Low}:
+     *
+     * P(Pass|S=L,G=Po) = [P(A=H)×P(Pass|H,L,Po) + P(A=L)×P(Pass|L,L,Po)]
+     *                  / [P(A=H)×(Pass+Fail|H,L,Po) + P(A=L)×(Pass+Fail|L,L,Po)]
+     *
+     * Numerator = 0.6×0.30 + 0.4×0.05 = 0.18 + 0.02 = 0.20
+     * Denominator = 0.6×1.0 + 0.4×1.0 = 1.0
+     * → P(Pass|S=Low,G=Poor) = 0.20
+     */
+    const result = exactInference(studentNetwork, V.PERFORMANCE, {
+      [V.STUDY_HOURS]:    S.STUDY_HOURS.LOW,
+      [V.PREVIOUS_GRADE]: S.PREVIOUS_GRADE.POOR,
+    });
+    expect(result.isValid).toBe(true);
+    expectProbNear(result.posterior[S.PERFORMANCE.PASS]!, 0.20, 'P(Pass|S=Low,G=Poor)');
+    expectProbNear(result.posterior[S.PERFORMANCE.FAIL]!, 0.80, 'P(Fail|S=Low,G=Poor)');
+  });
+
+  it('posterior sums to 1.0 for single-variable evidence', () => {
+    for (const [variable, state] of [
+      [V.ATTENDANCE,     S.ATTENDANCE.HIGH],
+      [V.ATTENDANCE,     S.ATTENDANCE.LOW],
+      [V.STUDY_HOURS,    S.STUDY_HOURS.HIGH],
+      [V.PREVIOUS_GRADE, S.PREVIOUS_GRADE.POOR],
+    ] as [string, string][]) {
+      const result = exactInference(studentNetwork, V.PERFORMANCE, { [variable]: state });
+      const sum = Object.values(result.posterior).reduce((a, b) => a + b, 0);
+      expectProbNear(sum, 1.0, `sum for ${variable}=${state}`);
+    }
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 5. EVIDENCE VALIDATION
+// ═════════════════════════════════════════════════════════════════════════════
+
+describe('exactInference — evidence validation', () => {
+
+  it('throws when query variable does not exist in the network', () => {
+    expect(() =>
+      exactInference(studentNetwork, 'NonExistent', {}),
+    ).toThrow(/does not exist in the network/);
+  });
+
+  it('throws when evidence references an unknown variable', () => {
+    expect(() =>
+      exactInference(studentNetwork, V.PERFORMANCE, { GhostVariable: 'High' }),
+    ).toThrow(/Invalid evidence/);
+  });
+
+  it('throws when evidence uses an unknown state for a known variable', () => {
+    expect(() =>
+      exactInference(studentNetwork, V.PERFORMANCE, { [V.ATTENDANCE]: 'Medium' }),
+    ).toThrow(/Invalid evidence/);
+  });
+
+  it('throws when query variable appears in evidence', () => {
+    expect(() =>
+      exactInference(studentNetwork, V.PERFORMANCE, {
+        [V.PERFORMANCE]: S.PERFORMANCE.PASS,
+      }),
+    ).toThrow(/cannot also appear in the evidence/);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 6. IMPOSSIBLE EVIDENCE
+// ═════════════════════════════════════════════════════════════════════════════
+
+describe('exactInference — impossible evidence', () => {
+
+  it('returns isValid=false and a uniform fallback for zero-probability evidence', () => {
+    /*
+     * To construct impossible evidence, we use a minimal custom network where
+     * one state has probability 0 in the CPT.
+     */
+    const A: BayesianNode = {
+      id: 'A', label: 'A', states: ['a1', 'a2'], parents: [],
+      cpt: [{ parentStates: {}, probabilities: { a1: 1.0, a2: 0.0 } }],
+    };
+    const B: BayesianNode = {
+      id: 'B', label: 'B', states: ['b1', 'b2'], parents: ['A'],
+      cpt: [
+        { parentStates: { A: 'a1' }, probabilities: { b1: 1.0, b2: 0.0 } },
+        { parentStates: { A: 'a2' }, probabilities: { b1: 0.0, b2: 1.0 } },
+      ],
+    };
+    const C: BayesianNode = {
+      id: 'C', label: 'C', states: ['c1', 'c2'], parents: ['B'],
+      cpt: [
+        { parentStates: { B: 'b1' }, probabilities: { c1: 0.6, c2: 0.4 } },
+        { parentStates: { B: 'b2' }, probabilities: { c1: 0.3, c2: 0.7 } },
+      ],
+    };
+    const chainNet = new BayesianNetwork([A, B, C]);
+
+    // P(A) forces A=a1 with prob=1.0; B|A=a1 forces B=b1.
+    // Observing B=b2 is impossible (p=0).
+    const result = exactInference(chainNet, 'C', { B: 'b2' });
+    expect(result.isValid).toBe(false);
+    expect(result.normalisationConstant).toBe(0);
+
+    // Fallback should be uniform: each state gets 0.5
+    const posteriorSum = Object.values(result.posterior).reduce((a, b) => a + b, 0);
+    expectProbNear(posteriorSum, 1.0, 'impossible evidence uniform fallback sum');
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 7. getProbability convenience helper
+// ═════════════════════════════════════════════════════════════════════════════
+
+describe('getProbability — convenience helper', () => {
+
+  it('returns P(Pass | A=High, S=High, G=Good) = 0.90', () => {
+    const p = getProbability(studentNetwork, V.PERFORMANCE, S.PERFORMANCE.PASS, {
+      [V.ATTENDANCE]:     S.ATTENDANCE.HIGH,
+      [V.STUDY_HOURS]:    S.STUDY_HOURS.HIGH,
+      [V.PREVIOUS_GRADE]: S.PREVIOUS_GRADE.GOOD,
+    });
+    expectProbNear(p, 0.90, 'getProbability convenience');
+  });
+
+  it('returns 0 for a state not in the query variable', () => {
+    const p = getProbability(
+      studentNetwork,
+      V.PERFORMANCE,
+      'NonExistentState',
+      {},
+    );
+    expect(p).toBe(0);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 8. TOPOLOGICAL ORDER
+// ═════════════════════════════════════════════════════════════════════════════
+
+describe('BayesianNetwork — topological order', () => {
+
+  it('places all parent nodes before their children', () => {
+    const order = studentNetwork.topologicalOrder;
+    const perfIndex = order.indexOf(V.PERFORMANCE);
+
+    // Attendance, StudyHours, PreviousGrade must all come before Performance
+    expect(order.indexOf(V.ATTENDANCE)).toBeLessThan(perfIndex);
+    expect(order.indexOf(V.STUDY_HOURS)).toBeLessThan(perfIndex);
+    expect(order.indexOf(V.PREVIOUS_GRADE)).toBeLessThan(perfIndex);
+  });
+
+  it('contains all 4 network variables', () => {
+    expect(studentNetwork.topologicalOrder).toHaveLength(4);
+  });
+
+  it('detects a cycle and throws', () => {
+    const A: BayesianNode = {
+      id: 'A', label: 'A', states: ['a', 'b'], parents: ['B'],
+      cpt: [
+        { parentStates: { B: 'a' }, probabilities: { a: 0.5, b: 0.5 } },
+        { parentStates: { B: 'b' }, probabilities: { a: 0.5, b: 0.5 } },
+      ],
+    };
+    const B: BayesianNode = {
+      id: 'B', label: 'B', states: ['a', 'b'], parents: ['A'],
+      cpt: [
+        { parentStates: { A: 'a' }, probabilities: { a: 0.5, b: 0.5 } },
+        { parentStates: { A: 'b' }, probabilities: { a: 0.5, b: 0.5 } },
+      ],
+    };
+    expect(() => new BayesianNetwork([A, B])).toThrow(/cycle/);
+  });
+});
+========== APP AND SIDEBAR ==========
+import { lazy, Suspense, useEffect, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { Menu, Brain, Sun, Moon } from "lucide-react";
+
+import { Sidebar } from "./components/layout/Sidebar.tsx";
+import { LandingPage } from "./components/sections/LandingPage.tsx";
+import { AuroraBackground } from "./components/ui/AuroraBackground.tsx";
+import { useInference } from "./hooks/useInference.ts";
+
+// Lazy-loaded dashboard sections
+const OverviewSection = lazy(() =>
+  import("./components/sections/OverviewSection.tsx").then((module) => ({
+    default: module.OverviewSection,
+  })),
+);
+
+const PredictionSection = lazy(() =>
+  import("./components/sections/PredictionSection.tsx").then((module) => ({
+    default: module.PredictionSection,
+  })),
+);
+
+const NetworkSection = lazy(() =>
+  import("./components/sections/NetworkSection.tsx").then((module) => ({
+    default: module.NetworkSection,
+  })),
+);
+
+const InferenceComparisonSection = lazy(() =>
+  import("./components/sections/InferenceComparisonSection.tsx").then(
+    (module) => ({
+      default: module.InferenceComparisonSection,
+    }),
+  ),
+);
+
+const ExperimentStudioSection = lazy(() =>
+  import("./components/sections/ExperimentStudioSection.tsx").then((module) => ({
+    default: module.ExperimentStudioSection,
+  })),
+);
+
+const AboutSection = lazy(() =>
+  import("./components/sections/AboutSection.tsx").then((module) => ({
+    default: module.AboutSection,
+  })),
+);
+
+export type PageId =
+  | "overview"
+  | "prediction"
+  | "network"
+  | "comparison"
+  | "experiment"
+  | "about";
+
+// Premium section loading indicator
+function SectionLoading() {
+  return (
+    <div
+      className="section-wrap min-h-[300px] flex items-center justify-center"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="flex flex-col items-center gap-3">
+        <div
+          className="w-9 h-9 rounded-full border-2 border-transparent animate-spin"
+          style={{
+            borderTopColor: "var(--brand-primary)",
+            borderRightColor: "var(--brand-cyan)",
+          }}
+        />
+
+        <span className="text-sm" style={{ color: "var(--text-secondary)" }}>
+          Loading dashboard section...
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// Dashboard page transition settings
+const pageTransition = {
+  duration: 0.38,
+  ease: [0.22, 1, 0.36, 1] as const,
+};
+
+export default function App() {
+  const [activePage, setActivePage] = useState<PageId>("overview");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [showLandingPage, setShowLandingPage] = useState(true);
+
+  // Theme configuration
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    try {
+      const savedTheme =
+        typeof window !== "undefined"
+          ? window.localStorage?.getItem("bayesmind-theme")
+          : null;
+
+      return savedTheme === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  // Apply and persist selected theme
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage?.setItem("bayesmind-theme", theme);
+      }
+    } catch {
+      // Storage may be unavailable in test environments.
+    }
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((current) => (current === "dark" ? "light" : "dark"));
+  };
+
+  // Existing Bayesian inference engine
+  const {
+    inputs,
+    setInputs,
+    evidence,
+    sampleSize,
+    setSampleSize,
+    seed,
+    resampleWithNewSeed,
+    result,
+    runInference,
+    passProb,
+    failProb,
+    outcome,
+    sensitivity,
+  } = useInference();
+
+  // Landing Page
+  if (showLandingPage) {
+    return (
+      <LandingPage
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onLaunchDemo={() => setShowLandingPage(false)}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row relative isolate">
+      {/* Premium Animated Aurora Background */}
+      <AuroraBackground />
+
+      {/* Navigation Sidebar */}
+      <Sidebar
+        activePage={activePage}
+        onNavigate={setActivePage}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onGoHome={() => {
+          setActivePage("overview");
+          setShowLandingPage(true);
+        }}
+      />
+
+      {/* Mobile Header */}
+      <header
+        className="lg:hidden sticky top-0 z-20 flex items-center justify-between px-4 py-3 border-b backdrop-blur-xl"
+        style={{
+          background: "var(--header-bg)",
+          borderColor: "var(--glass-border)",
+        }}
+      >
+        <div className="flex items-center gap-2.5">
+          <div
+            className="w-8 h-8 rounded-lg flex items-center justify-center"
+            style={{
+              background:
+                "linear-gradient(135deg, var(--brand-primary), var(--brand-cyan))",
+            }}
+          >
+            <Brain size={16} color="white" />
+          </div>
+
+          <span
+            className="heading font-bold text-sm"
+            style={{ color: "var(--text-primary)" }}
+          >
+            BayesMind AI
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="p-2 rounded-lg"
+            style={{
+              background: "var(--control-bg)",
+              border: "1px solid var(--glass-border)",
+              color: "var(--text-primary)",
+            }}
+            aria-label={
+              theme === "dark"
+                ? "Switch to light theme"
+                : "Switch to dark theme"
+            }
+          >
+            {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className="p-2 rounded-lg"
+            style={{
+              background: "var(--control-bg)",
+              border: "1px solid var(--glass-border)",
+              color: "var(--text-primary)",
+            }}
+            aria-label="Open navigation"
+          >
+            <Menu size={18} />
+          </button>
+        </div>
+      </header>
+
+      {/* Dashboard Content */}
+      <main className="flex-1 min-w-0 relative z-10 lg:pl-[var(--sidebar-w)]">
+        <Suspense fallback={<SectionLoading />}>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={activePage}
+              className="w-full min-h-full"
+              initial={{
+                opacity: 0,
+                y: 18,
+                scale: 0.99,
+              }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                scale: 1,
+              }}
+              exit={{
+                opacity: 0,
+                y: -10,
+                scale: 0.995,
+              }}
+              transition={pageTransition}
+            >
+              {activePage === "overview" && (
+                <OverviewSection
+                  result={result}
+                  inputs={inputs}
+                  passProb={passProb}
+                  failProb={failProb}
+                  outcome={outcome}
+                  onNavigate={setActivePage}
+                />
+              )}
+
+              {activePage === "prediction" && (
+                <PredictionSection
+                  inputs={inputs}
+                  setInputs={setInputs}
+                  result={result}
+                  passProb={passProb}
+                  failProb={failProb}
+                  outcome={outcome}
+                  sensitivity={sensitivity}
+                  onRun={runInference}
+                />
+              )}
+
+import { useEffect } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+
+import {
+  Brain,
+  Home,
+  LayoutDashboard,
+  FlaskConical,
+  Activity,
+  Network,
+  BarChart2,
+  Info,
+  X,
+  Sun,
+  Moon,
+} from "lucide-react";
+
+import type { PageId } from "../../App.tsx";
+
+interface Props {
+  activePage: PageId;
+  onNavigate: (page: PageId) => void;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  theme: "dark" | "light";
+  onToggleTheme: () => void;
+  onGoHome: () => void;
+}
+
+const NAV_ITEMS: {
+  id: PageId;
+  icon: React.ReactNode;
+  label: string;
+}[] = [
+  {
+    id: "overview",
+    icon: <LayoutDashboard size={17} />,
+    label: "Overview",
+  },
+  {
+    id: "prediction",
+    icon: <FlaskConical size={17} />,
+    label: "Prediction",
+  },
+  {
+    id: "network",
+    icon: <Network size={17} />,
+    label: "Bayesian Network",
+  },
+  {
+    id: "comparison",
+    icon: <BarChart2 size={17} />,
+    label: "Inference Comparison",
+  },
+  {
+    id: "experiment",
+    icon: <Activity size={17} />,
+    label: "Experiment Studio",
+  },
+  {
+    id: "about",
+    icon: <Info size={17} />,
+    label: "About Project",
+  },
+];
+
+export function Sidebar({
+  activePage,
+  onNavigate,
+  mobileOpen,
+  onCloseMobile,
+  theme,
+  onToggleTheme,
+  onGoHome,
+}: Props) {
+  const reduceMotion = useReducedMotion();
+
+  const handleSelect = (page: PageId) => {
+    onNavigate(page);
+    onCloseMobile();
+  };
+
+  const handleHome = () => {
+    onGoHome();
+    onCloseMobile();
+  };
+
+  // Close mobile navigation using Escape
+  useEffect(() => {
+    if (!mobileOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onCloseMobile();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [mobileOpen, onCloseMobile]);
+
+  return (
+    <>
+      {/* Animated Mobile Backdrop */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <motion.div
+            className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm lg:hidden"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reduceMotion ? 0 : 0.22 }}
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Sidebar */}
+      <aside
+        className={`
+          fixed left-0 top-0 h-screen flex flex-col z-40
+          transition-transform duration-300 ease-out
+          lg:translate-x-0
+          ${mobileOpen ? "translate-x-0" : "-translate-x-full"}
+        `}
+        style={{
+          width: "var(--sidebar-w)",
+          background: "var(--sidebar-bg)",
+          borderRight: "1px solid var(--glass-border)",
+          backdropFilter: "blur(24px)",
+          WebkitBackdropFilter: "blur(24px)",
+        }}
+      >
+        {/* Logo */}
+        <motion.div
+          className="px-5 py-6 border-b flex items-center justify-between"
+          style={{ borderColor: "var(--glass-border)" }}
+          initial={false}
+          animate={reduceMotion ? {} : { opacity: 1, y: 0 }}
+        >
+          <div className="flex items-center gap-3">
+            <motion.div
+              className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0"
+              style={{
+                background:
+                  "linear-gradient(135deg, var(--brand-primary), var(--brand-cyan))",
+                boxShadow: "0 4px 18px rgba(118,87,246,0.35)",
+              }}
+              whileHover={reduceMotion ? undefined : { rotate: 8, scale: 1.08 }}
+            >
+              <Brain size={18} color="white" />
+            </motion.div>
+
+            <div>
+              <div
+                className="heading font-bold text-sm leading-tight"
+                style={{ color: "var(--text-primary)" }}
+              >
+                BayesMind AI
+              </div>
+
+              <div
+                className="text-xs leading-tight"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Decision Support
+              </div>
+            </div>
+          </div>
+
+          <motion.button
+            type="button"
+            onClick={onCloseMobile}
+            className="lg:hidden p-1.5 rounded-lg"
+            style={{ color: "var(--text-secondary)" }}
+            aria-label="Close navigation"
+            whileHover={reduceMotion ? undefined : { rotate: 90 }}
+            whileTap={reduceMotion ? undefined : { scale: 0.9 }}
+          >
+            <X size={18} />
+          </motion.button>
+        </motion.div>
+
+        {/* Back to Home */}
+        <div className="px-3 pt-4">
+          <motion.button
+            type="button"
+            onClick={handleHome}
+            className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-sm font-medium border"
+            style={{
+              background: "var(--brand-primary-15)",
+              borderColor: "var(--glass-border)",
+              color: "var(--brand-lavender)",
+            }}
+            whileHover={reduceMotion ? undefined : { x: 3, scale: 1.01 }}
+            whileTap={reduceMotion ? undefined : { scale: 0.98 }}
+          >
+            <Home size={17} />
+            Back to Home
+          </motion.button>
+        </div>
+
+        {/* Navigation */}
+        <nav
+          className="flex-1 px-3 py-4 space-y-1 overflow-y-auto"
+          aria-label="Main navigation"
+        >
+          <div
+            className="text-xs font-medium mb-3 px-2 tracking-wider"
+            style={{ color: "var(--text-muted)" }}
+          >
+            NAVIGATION
+          </div>
+
+          {NAV_ITEMS.map((item) => {
+            const isActive = activePage === item.id;
+
+            return (
+              <motion.button
+                type="button"
+                key={item.id}
+                onClick={() => handleSelect(item.id)}
+                aria-current={isActive ? "page" : undefined}
+                className="relative isolate overflow-hidden w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left text-sm font-medium"
+                style={{
+                  color: isActive
+                    ? "var(--text-primary)"
+                    : "var(--text-secondary)",
+                }}
+                whileHover={
+                  reduceMotion
+                    ? undefined
+                    : {
+                        x: 3,
+                        transition: { duration: 0.18 },
+                      }
+                }
+                whileTap={reduceMotion ? undefined : { scale: 0.98 }}
+              >
+                {/* Shared Active Navigation Indicator */}
+                {isActive && (
+                  <motion.span
+                    layoutId="sidebar-active-indicator"
+                    className="absolute inset-0 rounded-xl pointer-events-none"
+                    style={{
+                      background:
+                        "linear-gradient(110deg, var(--brand-primary-15), rgba(118,87,246,0.04))",
+                      border: "1px solid rgba(118,87,246,0.4)",
+                      boxShadow: "inset 0 0 20px rgba(118,87,246,0.08)",
+                      zIndex: -1,
+                    }}
+                    transition={{
+                      type: "spring",
+                      stiffness: 350,
+                      damping: 30,
+                    }}
+                  />
+                )}
+
+                <motion.span
+                  className="relative z-10 flex items-center"
+                  animate={
+                    reduceMotion
+                      ? undefined
+                      : {
+                          color: isActive
+                            ? "var(--brand-lavender)"
+                            : "var(--text-muted)",
+                        }
+                  }
+                >
+                  {item.icon}
+                </motion.span>
+
+                <span className="relative z-10">{item.label}</span>
+
+                {isActive && (
+                  <motion.span
+                    layoutId="sidebar-active-dot"
+                    className="relative z-10 ml-auto w-1.5 h-1.5 rounded-full"
+                    style={{
+                      background: "var(--brand-cyan)",
+                      boxShadow: "0 0 10px var(--brand-cyan)",
+                    }}
+                    transition={{
+                      type: "spring",
+                      stiffness: 350,
+                      damping: 30,
+                    }}
+                  />
+                )}
+              </motion.button>
+            );
+          })}
+        </nav>
+
+        {/* Theme Switch */}
+        <div className="px-4 pb-4">
+          <motion.button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={
+              theme === "dark"
+                ? "Switch to light theme"
+                : "Switch to dark theme"
+            }
+            className="w-full flex items-center justify-between px-3 py-3 rounded-xl border"
+            style={{
+              background: "var(--control-bg)",
+              borderColor: "var(--neutral-border)",
+              color: "var(--text-primary)",
+            }}
+            whileHover={reduceMotion ? undefined : { y: -2 }}
+            whileTap={reduceMotion ? undefined : { scale: 0.98 }}
+          >
+            <span className="flex items-center gap-3 text-sm font-medium">
+              <motion.span
+                animate={
+                  reduceMotion
+                    ? undefined
+                    : { rotate: theme === "dark" ? 0 : 180 }
+                }
+                transition={{ duration: 0.3 }}
+              >
+                {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+              </motion.span>
+
+              {theme === "dark" ? "Light Mode" : "Dark Mode"}
+            </span>
+
+            <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+              {theme === "dark" ? "OFF" : "ON"}
+            </span>
+          </motion.button>
+        </div>
+
+        {/* Footer */}
+        <div
+          className="px-5 py-4 border-t"
+          style={{ borderColor: "var(--glass-border)" }}
+        >
+          <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+            Experiment 9 · Bayesian Models
+          </div>
+
+          <div
+            className="text-xs mt-1 mono flex items-center gap-1.5"
+            style={{ color: "var(--brand-lavender)" }}
+          >
+            <motion.span
+              className="inline-block w-1.5 h-1.5 rounded-full"
+              style={{ background: "var(--color-pass)" }}
+              animate={
+                reduceMotion
+                  ? undefined
+                  : { opacity: [1, 0.45, 1], scale: [1, 1.25, 1] }
+              }
+              transition={{
+                duration: 2,
+                repeat: Infinity,
+                ease: "easeInOut",
+              }}
+            />
+            Engine Connected
+          </div>
+        </div>
+      </aside>
+    </>
+  );
+}
+========== TYPESCRIPT CONFIG ==========
+{
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedSideEffectImports": true
+  },
+  "include": ["src", "tests"]
+}

@@ -1,0 +1,477 @@
+
+========================= estimate_cpt.py =========================
+
+import csv
+from collections import defaultdict
+
+TRAIN_FILE = "bayesmind_train.csv"
+ALPHA = 1
+
+counts = defaultdict(lambda: [0, 0])
+
+with open(TRAIN_FILE, newline="", encoding="utf-8") as f:
+    for row in csv.DictReader(f):
+        attendance = float(row["attendance"])
+        study = float(row["study_hours"])
+        previous = float(row["previous_sgpa"])
+
+        a = "Low" if attendance < 93.5 else "High"
+        s = "Low" if study <= 2 else "High"
+        g = "Low" if previous <= 2.68 else "High"
+
+        target = row["target"]
+        key = (a, s, g)
+
+        if target == "Lower CGPA":
+            counts[key][0] += 1
+        else:
+            counts[key][1] += 1
+
+print("========== TRAINING-ONLY EMPIRICAL CPT ==========")
+print("Laplace alpha:", ALPHA)
+print()
+print("A | S | G | N | Lower | Higher | MLE Lower | MLE Higher | Smoothed Lower | Smoothed Higher")
+
+for a in ["Low", "High"]:
+    for s in ["Low", "High"]:
+        for g in ["Low", "High"]:
+            lower, higher = counts[(a, s, g)]
+            total = lower + higher
+
+            if total == 0:
+                print(a, s, g, "NO TRAINING DATA")
+                continue
+
+            mle_lower = lower / total
+            mle_higher = higher / total
+
+            smoothed_lower = (lower + ALPHA) / (total + 2 * ALPHA)
+            smoothed_higher = (higher + ALPHA) / (total + 2 * ALPHA)
+
+            print(
+                f"{a:4} | {s:4} | {g:4} | {total:3} | "
+                f"{lower:3} | {higher:3} | "
+                f"{mle_lower:.4f} | {mle_higher:.4f} | "
+                f"{smoothed_lower:.4f} | {smoothed_higher:.4f}"
+            )
+
+print("\nAll probabilities are estimated from training data only.")
+
+
+========================= cross_validation_clean.py =========================
+
+import csv
+import random
+import statistics
+from collections import defaultdict
+
+ALPHA = 1
+FOLDS = 5
+SEED = 42
+
+def load(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+data = load("bayesmind_dataset_cleaned.csv")
+records = []
+
+for row in data:
+    try:
+        attendance = float(row["attendance_numeric"])
+        study = float(row["study_hours_numeric"])
+        previous = float(row["previous_sgpa_analysis"])
+        current = float(row["current_cgpa_analysis"])
+
+        if current <= 0 or previous <= 0:
+            continue
+        if attendance < 0 or attendance > 100:
+            continue
+
+        records.append({
+            "attendance": attendance,
+            "study_hours": study,
+            "previous_sgpa": previous,
+            "target": "Higher CGPA" if current >= 3.25 else "Lower CGPA"
+        })
+    except (ValueError, TypeError):
+        continue
+
+experiments = [
+    ["Attendance"],
+    ["Study"],
+    ["Previous SGPA"],
+    ["Attendance", "Study"],
+    ["Attendance", "Previous SGPA"],
+    ["Study", "Previous SGPA"],
+    ["Attendance", "Study", "Previous SGPA"]
+]
+
+def feature_state(row, feature, cutoffs):
+    if feature == "Attendance":
+        return "Low" if row["attendance"] < cutoffs["attendance"] else "High"
+    if feature == "Study":
+        return "Low" if row["study_hours"] <= 2 else "High"
+    if feature == "Previous SGPA":
+        return "Low" if row["previous_sgpa"] <= cutoffs["previous_sgpa"] else "High"
+
+def evaluate(train, test, features):
+    # Learn feature thresholds from training data only.
+    cutoffs = {
+        "attendance": statistics.median(
+            row["attendance"] for row in train
+        ),
+        "previous_sgpa": statistics.median(
+            row["previous_sgpa"] for row in train
+        )
+    }
+
+    counts = defaultdict(lambda: [0, 0])
+
+    for row in train:
+        key = tuple(
+            feature_state(row, f, cutoffs) for f in features
+        )
+        index = 0 if row["target"] == "Lower CGPA" else 1
+        counts[key][index] += 1
+
+    tp = fp = tn = fn = 0
+    brier_total = 0
+
+    for row in test:
+        key = tuple(
+            feature_state(row, f, cutoffs) for f in features
+        )
+        lower, higher = counts[key]
+
+        probability = (higher + ALPHA) / (
+            lower + higher + 2 * ALPHA
+        )
+
+        actual = row["target"] == "Higher CGPA"
+        predicted = probability >= 0.5
+
+        if actual and predicted:
+            tp += 1
+        elif not actual and predicted:
+            fp += 1
+        elif not actual and not predicted:
+            tn += 1
+        else:
+            fn += 1
+
+        brier_total += (
+            probability - (1 if actual else 0)
+        ) ** 2
+
+    total = len(test)
+    accuracy = (tp + tn) / total
+    recall = tp / (tp + fn) if tp + fn else 0
+    specificity = tn / (tn + fp) if tn + fp else 0
+    balanced = (recall + specificity) / 2
+    precision = tp / (tp + fp) if tp + fp else 0
+    f1 = (
+        2 * precision * recall / (precision + recall)
+        if precision + recall else 0
+    )
+
+    return [
+        accuracy,
+        balanced,
+        f1,
+        brier_total / total
+    ]
+
+rng = random.Random(SEED)
+class_rows = defaultdict(list)
+
+for row in records:
+    class_rows[row["target"]].append(row)
+
+folds = [[] for _ in range(FOLDS)]
+
+for rows in class_rows.values():
+    rng.shuffle(rows)
+    for i, row in enumerate(rows):
+        folds[i % FOLDS].append(row)
+
+print("Records:", len(records))
+print("Fold sizes:", [len(fold) for fold in folds])
+print("\n========== LEAKAGE-CONTROLLED 5-FOLD CV ==========")
+print("Features | Accuracy mean±SD | Balanced mean±SD | F1 mean±SD | Brier mean±SD")
+
+for features in experiments:
+    results = []
+
+    for fold_index in range(FOLDS):
+        test = folds[fold_index]
+        train = [
+            row
+            for i, fold in enumerate(folds)
+            if i != fold_index
+            for row in fold
+        ]
+        results.append(evaluate(train, test, features))
+
+    summaries = []
+
+    for metric_index in range(4):
+        values = [result[metric_index] for result in results]
+        mean = sum(values) / FOLDS
+        variance = sum(
+            (x - mean) ** 2 for x in values
+        ) / (FOLDS - 1)
+        summaries.append(
+            f"{mean:.4f} ± {variance ** 0.5:.4f}"
+        )
+
+    print(
+        f"{' + '.join(features):38} | "
+        f"{summaries[0]} | {summaries[1]} | "
+        f"{summaries[2]} | {summaries[3]}"
+    )
+
+print("\nFeature cutoffs are learned from each training fold only.")
+print("Laplace smoothing alpha =", ALPHA)
+print("Target definition remains fixed: CGPA >= 3.25.")
+
+
+========================= feature_ablation.py =========================
+
+import csv
+from collections import defaultdict
+
+ALPHA = 1
+
+def load(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+train = load("bayesmind_train.csv")
+test = load("bayesmind_test.csv")
+
+def feature_state(row, feature):
+    if feature == "Attendance":
+        return "Low" if float(row["attendance"]) < 93.5 else "High"
+    if feature == "Study":
+        return "Low" if float(row["study_hours"]) <= 2 else "High"
+    if feature == "Previous SGPA":
+        return "Low" if float(row["previous_sgpa"]) <= 2.68 else "High"
+
+def evaluate(features):
+    counts = defaultdict(lambda: [0, 0])
+
+    for row in train:
+        key = tuple(feature_state(row, f) for f in features)
+        index = 0 if row["target"] == "Lower CGPA" else 1
+        counts[key][index] += 1
+
+    tp = fp = tn = fn = 0
+    brier_total = 0
+
+    for row in test:
+        key = tuple(feature_state(row, f) for f in features)
+        lower, higher = counts[key]
+
+        probability = (higher + ALPHA) / (
+            lower + higher + 2 * ALPHA
+        )
+
+        actual_positive = row["target"] == "Higher CGPA"
+        predicted_positive = probability >= 0.5
+
+        if actual_positive and predicted_positive:
+            tp += 1
+        elif not actual_positive and predicted_positive:
+            fp += 1
+        elif not actual_positive and not predicted_positive:
+            tn += 1
+        else:
+            fn += 1
+
+        y = 1 if actual_positive else 0
+        brier_total += (probability - y) ** 2
+
+    total = len(test)
+    accuracy = (tp + tn) / total
+    recall = tp / (tp + fn) if tp + fn else 0
+    specificity = tn / (tn + fp) if tn + fp else 0
+    balanced = (recall + specificity) / 2
+    precision = tp / (tp + fp) if tp + fp else 0
+    f1 = (
+        2 * precision * recall / (precision + recall)
+        if precision + recall else 0
+    )
+    brier = brier_total / total
+
+    return accuracy, balanced, f1, brier
+
+experiments = [
+    ["Attendance"],
+    ["Study"],
+    ["Previous SGPA"],
+    ["Attendance", "Study"],
+    ["Attendance", "Previous SGPA"],
+    ["Study", "Previous SGPA"],
+    ["Attendance", "Study", "Previous SGPA"]
+]
+
+print("========== FEATURE ABLATION RESULTS ==========")
+print("Features | Accuracy | Balanced Acc. | F1 | Brier")
+
+for features in experiments:
+    metrics = evaluate(features)
+    print(
+        f"{' + '.join(features):38} | "
+        f"{metrics[0]:.4f} | {metrics[1]:.4f} | "
+        f"{metrics[2]:.4f} | {metrics[3]:.4f}"
+    )
+
+print("\nAll experiments use the same train/test split.")
+print("All CPTs are estimated from training data only.")
+
+
+========================= evaluate_model.py =========================
+
+import csv
+from collections import defaultdict
+
+ALPHA = 1
+THRESHOLD = 0.50
+
+# Rebuild CPT using training data ONLY
+counts = defaultdict(lambda: [0, 0])
+
+with open("bayesmind_train.csv", newline="", encoding="utf-8") as f:
+    for row in csv.DictReader(f):
+        a = "Low" if float(row["attendance"]) < 93.5 else "High"
+        s = "Low" if float(row["study_hours"]) <= 2 else "High"
+        g = "Low" if float(row["previous_sgpa"]) <= 2.68 else "High"
+
+        key = (a, s, g)
+
+        if row["target"] == "Lower CGPA":
+            counts[key][0] += 1
+        else:
+            counts[key][1] += 1
+
+# Evaluate on untouched test data
+tp = fp = tn = fn = 0
+brier_total = 0
+predictions = []
+
+with open("bayesmind_test.csv", newline="", encoding="utf-8") as f:
+    for row in csv.DictReader(f):
+        a = "Low" if float(row["attendance"]) < 93.5 else "High"
+        s = "Low" if float(row["study_hours"]) <= 2 else "High"
+        g = "Low" if float(row["previous_sgpa"]) <= 2.68 else "High"
+
+        lower, higher = counts[(a, s, g)]
+        probability_higher = (higher + ALPHA) / (
+            lower + higher + 2 * ALPHA
+        )
+
+        actual = row["target"]
+        predicted = (
+            "Higher CGPA"
+            if probability_higher >= THRESHOLD
+            else "Lower CGPA"
+        )
+
+        actual_positive = actual == "Higher CGPA"
+        predicted_positive = predicted == "Higher CGPA"
+
+        if actual_positive and predicted_positive:
+            tp += 1
+        elif not actual_positive and predicted_positive:
+            fp += 1
+        elif not actual_positive and not predicted_positive:
+            tn += 1
+        else:
+            fn += 1
+
+        actual_value = 1 if actual_positive else 0
+        brier_total += (probability_higher - actual_value) ** 2
+
+        predictions.append({
+            "source_excel_row": row["source_excel_row"],
+            "actual": actual,
+            "predicted": predicted,
+            "probability_higher_cgpa": round(probability_higher, 6)
+        })
+
+total = tp + tn + fp + fn
+
+accuracy = (tp + tn) / total if total else 0
+precision = tp / (tp + fp) if tp + fp else 0
+recall = tp / (tp + fn) if tp + fn else 0
+specificity = tn / (tn + fp) if tn + fp else 0
+f1 = (
+    2 * precision * recall / (precision + recall)
+    if precision + recall else 0
+)
+balanced_accuracy = (recall + specificity) / 2
+brier = brier_total / total if total else 0
+
+with open("bayesmind_test_predictions.csv", "w", newline="", encoding="utf-8") as f:
+    writer = csv.DictWriter(
+        f,
+        fieldnames=[
+            "source_excel_row",
+            "actual",
+            "predicted",
+            "probability_higher_cgpa"
+        ]
+    )
+    writer.writeheader()
+    writer.writerows(predictions)
+
+print("========== TEST SET EVALUATION ==========")
+print("Test records:", total)
+print("Classification threshold:", THRESHOLD)
+
+print("\nCONFUSION MATRIX")
+print("                  Predicted Lower | Predicted Higher")
+print(f"Actual Lower      {tn:14} | {fp:16}")
+print(f"Actual Higher     {fn:14} | {tp:16}")
+
+print("\nMETRICS")
+print(f"Accuracy:          {accuracy:.4f} ({accuracy*100:.2f}%)")
+print(f"Precision:         {precision:.4f}")
+print(f"Recall:            {recall:.4f}")
+print(f"Specificity:       {specificity:.4f}")
+print(f"F1-score:          {f1:.4f}")
+print(f"Balanced Accuracy: {balanced_accuracy:.4f}")
+print(f"Brier Score:       {brier:.4f}")
+
+print("\nPrediction file created: bayesmind_test_predictions.csv")
+print("CPT was estimated from training data only.")
+
+
+========================= TRAINING DATA =========================
+
+Rows: 921
+Columns: ['source_excel_row', 'attendance', 'study_hours', 'previous_sgpa', 'current_cgpa', 'target']
+
+First 5 rows:
+{'source_excel_row': '645', 'attendance': '80.0', 'study_hours': '1.0', 'previous_sgpa': '2.91', 'current_cgpa': '2.91', 'target': 'Lower CGPA'}
+{'source_excel_row': '61', 'attendance': '99.0', 'study_hours': '2.0', 'previous_sgpa': '2.68', 'current_cgpa': '3.15', 'target': 'Lower CGPA'}
+{'source_excel_row': '52', 'attendance': '90.0', 'study_hours': '2.0', 'previous_sgpa': '2.68', 'current_cgpa': '3.15', 'target': 'Lower CGPA'}
+{'source_excel_row': '518', 'attendance': '95.0', 'study_hours': '3.0', 'previous_sgpa': '2.1', 'current_cgpa': '2.1', 'target': 'Lower CGPA'}
+{'source_excel_row': '100', 'attendance': '98.0', 'study_hours': '3.0', 'previous_sgpa': '2.68', 'current_cgpa': '3.15', 'target': 'Lower CGPA'}
+
+Missing values:
+source_excel_row: 0
+attendance: 0
+study_hours: 0
+previous_sgpa: 0
+current_cgpa: 0
+target: 0
+
+Unique values:
+source_excel_row: ['10', '100', '1001', '1002', '1003', '1004', '1005', '1006', '1008', '101', '1010', '1011', '1012', '1013', '1014', '1015', '1016', '1017', '1018', '1019', '102', '1021', '1022', '1023', '1024', '1025', '1026', '1027', '1028', '1029']
+attendance: ['10.0', '100.0', '2.0', '23.0', '24.0', '30.0', '31.0', '32.0', '34.0', '35.0', '40.0', '41.0', '42.0', '43.0', '45.0', '46.0', '47.0', '5.0', '50.0', '51.0', '52.0', '53.0', '54.0', '55.0', '56.0', '57.0', '60.0', '62.0', '63.0', '64.0']
+study_hours: ['0.0', '1.0', '10.0', '13.0', '2.0', '3.0', '4.0', '5.0', '6.0', '7.0', '8.0', '9.0']
+previous_sgpa: ['0.13125', '0.5', '1.05', '1.11', '1.12', '1.15', '1.21', '1.22', '1.23', '1.25', '1.26', '1.34', '1.35', '1.38', '1.4', '1.43', '1.44', '1.45', '1.46', '1.47', '1.5', '1.52', '1.53', '1.54', '1.55', '1.56', '1.57', '1.59', '1.6', '1.61']
+current_cgpa: ['0.13125', '0.5', '1.45', '1.75', '1.88', '1.96', '2.0', '2.01', '2.08', '2.1', '2.13', '2.15', '2.2', '2.22', '2.25', '2.3', '2.31', '2.33', '2.35', '2.38', '2.39', '2.4', '2.41', '2.42', '2.43', '2.44', '2.45', '2.46', '2.47', '2.48']
+target: ['Higher CGPA', 'Lower CGPA']

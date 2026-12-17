@@ -46,9 +46,18 @@ const AboutSection = lazy(() =>
   })),
 );
 
+const EmpiricalPredictionSection = lazy(() =>
+  import("./components/sections/EmpiricalPredictionSection.tsx").then(
+    (module) => ({
+      default: module.EmpiricalPredictionSection,
+    }),
+  ),
+);
+
 export type PageId =
   | "overview"
   | "prediction"
+  | "empirical"
   | "network"
   | "comparison"
   | "experiment"
@@ -277,6 +286,8 @@ export default function App() {
                   onRun={runInference}
                 />
               )}
+
+              {activePage === "empirical" && <EmpiricalPredictionSection />}
 
               {activePage === "network" && (
                 <NetworkSection inputs={inputs} result={result} />

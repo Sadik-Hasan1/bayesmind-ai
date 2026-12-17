@@ -6,6 +6,7 @@ import {
   Home,
   LayoutDashboard,
   FlaskConical,
+  GraduationCap,
   Activity,
   Network,
   BarChart2,
@@ -41,6 +42,11 @@ const NAV_ITEMS: {
     id: "prediction",
     icon: <FlaskConical size={17} />,
     label: "Prediction",
+  },
+  {
+    id: "empirical",
+    icon: <GraduationCap size={17} />,
+    label: "Empirical CGPA Model",
   },
   {
     id: "network",
