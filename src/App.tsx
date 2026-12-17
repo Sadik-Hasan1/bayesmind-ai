@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-
+import { AnimatePresence, motion } from "motion/react";
 import { Menu, Brain, Sun, Moon } from "lucide-react";
 
 import { Sidebar } from "./components/layout/Sidebar.tsx";
 import { LandingPage } from "./components/sections/LandingPage.tsx";
+import { AuroraBackground } from "./components/ui/AuroraBackground.tsx";
 import { useInference } from "./hooks/useInference.ts";
 
 // Lazy-loaded dashboard sections
@@ -33,6 +34,12 @@ const InferenceComparisonSection = lazy(() =>
   ),
 );
 
+const ExperimentStudioSection = lazy(() =>
+  import("./components/sections/ExperimentStudioSection.tsx").then((module) => ({
+    default: module.ExperimentStudioSection,
+  })),
+);
+
 const AboutSection = lazy(() =>
   import("./components/sections/AboutSection.tsx").then((module) => ({
     default: module.AboutSection,
@@ -44,9 +51,10 @@ export type PageId =
   | "prediction"
   | "network"
   | "comparison"
+  | "experiment"
   | "about";
 
-// Loading indicator
+// Premium section loading indicator
 function SectionLoading() {
   return (
     <div
@@ -62,6 +70,7 @@ function SectionLoading() {
             borderRightColor: "var(--brand-cyan)",
           }}
         />
+
         <span className="text-sm" style={{ color: "var(--text-secondary)" }}>
           Loading dashboard section...
         </span>
@@ -69,6 +78,12 @@ function SectionLoading() {
     </div>
   );
 }
+
+// Dashboard page transition settings
+const pageTransition = {
+  duration: 0.38,
+  ease: [0.22, 1, 0.36, 1] as const,
+};
 
 export default function App() {
   const [activePage, setActivePage] = useState<PageId>("overview");
@@ -110,6 +125,7 @@ export default function App() {
   const {
     inputs,
     setInputs,
+    evidence,
     sampleSize,
     setSampleSize,
     seed,
@@ -134,23 +150,9 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row relative">
-      {/* Ambient Aurora Effects */}
-      <div
-        className="fixed top-[-140px] right-[-100px] w-[420px] h-[420px] rounded-full pointer-events-none opacity-25 blur-[120px] z-0"
-        style={{
-          background:
-            "radial-gradient(circle, var(--brand-primary) 0%, transparent 70%)",
-        }}
-      />
-
-      <div
-        className="fixed bottom-[-120px] left-[180px] w-[360px] h-[360px] rounded-full pointer-events-none opacity-20 blur-[120px] z-0"
-        style={{
-          background:
-            "radial-gradient(circle, var(--brand-cyan) 0%, transparent 70%)",
-        }}
-      />
+    <div className="min-h-screen flex flex-col lg:flex-row relative isolate">
+      {/* Premium Animated Aurora Background */}
+      <AuroraBackground />
 
       {/* Navigation Sidebar */}
       <Sidebar
@@ -231,46 +233,73 @@ export default function App() {
       {/* Dashboard Content */}
       <main className="flex-1 min-w-0 relative z-10 lg:pl-[var(--sidebar-w)]">
         <Suspense fallback={<SectionLoading />}>
-          {activePage === "overview" && (
-            <OverviewSection
-              result={result}
-              inputs={inputs}
-              passProb={passProb}
-              failProb={failProb}
-              outcome={outcome}
-              onNavigate={setActivePage}
-            />
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={activePage}
+              className="w-full min-h-full"
+              initial={{
+                opacity: 0,
+                y: 18,
+                scale: 0.99,
+              }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                scale: 1,
+              }}
+              exit={{
+                opacity: 0,
+                y: -10,
+                scale: 0.995,
+              }}
+              transition={pageTransition}
+            >
+              {activePage === "overview" && (
+                <OverviewSection
+                  result={result}
+                  inputs={inputs}
+                  passProb={passProb}
+                  failProb={failProb}
+                  outcome={outcome}
+                  onNavigate={setActivePage}
+                />
+              )}
 
-          {activePage === "prediction" && (
-            <PredictionSection
-              inputs={inputs}
-              setInputs={setInputs}
-              result={result}
-              passProb={passProb}
-              failProb={failProb}
-              outcome={outcome}
-              sensitivity={sensitivity}
-              onRun={runInference}
-            />
-          )}
+              {activePage === "prediction" && (
+                <PredictionSection
+                  inputs={inputs}
+                  setInputs={setInputs}
+                  result={result}
+                  passProb={passProb}
+                  failProb={failProb}
+                  outcome={outcome}
+                  sensitivity={sensitivity}
+                  onRun={runInference}
+                />
+              )}
 
-          {activePage === "network" && (
-            <NetworkSection inputs={inputs} result={result} />
-          )}
+              {activePage === "network" && (
+                <NetworkSection inputs={inputs} result={result} />
+              )}
 
-          {activePage === "comparison" && (
-            <InferenceComparisonSection
-              result={result}
-              sampleSize={sampleSize}
-              setSampleSize={setSampleSize}
-              seed={seed}
-              onResampleSeed={resampleWithNewSeed}
-              onRun={runInference}
-            />
-          )}
+              {activePage === "comparison" && (
+                <InferenceComparisonSection
+                  result={result}
+                  sampleSize={sampleSize}
+                  setSampleSize={setSampleSize}
+                  seed={seed}
+                  onResampleSeed={resampleWithNewSeed}
+                  onRun={runInference}
+                />
+              )}
 
-          {activePage === "about" && <AboutSection />}
+              {activePage === "experiment" && (
+                <ExperimentStudioSection evidence={evidence} />
+              )}
+
+              {activePage === "about" && <AboutSection />}
+            </motion.div>
+          </AnimatePresence>
         </Suspense>
       </main>
     </div>

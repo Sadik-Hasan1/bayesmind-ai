@@ -6,3 +6,7 @@ dist/
 .env.local
 .DS_Store
 *.log
+
+# Local research dataset and generated analysis files
+/Students_Performance_data_set.xlsx
+/bayesmind_*.csv

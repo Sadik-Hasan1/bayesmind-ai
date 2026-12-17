@@ -120,10 +120,7 @@ body::before {
   content: "";
   position: fixed;
   inset: 0;
-  background-image: radial-gradient(
-    var(--dot-grid-color) 1px,
-    transparent 1px
-  );
+  background-image: radial-gradient(var(--dot-grid-color) 1px, transparent 1px);
   background-size: 32px 32px;
   pointer-events: none;
   z-index: 0;
@@ -305,4 +302,134 @@ body::before {
 /* ── Progress bar animation ────────────────────────────────────────────────── */
 .prob-bar {
   transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* =========================================
+   PREMIUM MIDNIGHT AURORA ENVIRONMENT
+========================================= */
+
+.aurora-background {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  isolation: isolate;
+}
+
+.aurora-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(85px);
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+
+.aurora-orb--violet {
+  width: min(68vw, 850px);
+  height: min(68vw, 850px);
+  top: -32%;
+  right: -20%;
+  background: radial-gradient(
+    circle,
+    rgba(118, 87, 246, 0.32) 0%,
+    rgba(118, 87, 246, 0.12) 38%,
+    transparent 72%
+  );
+  opacity: 0.78;
+}
+
+.aurora-orb--cyan {
+  width: min(58vw, 720px);
+  height: min(58vw, 720px);
+  bottom: -36%;
+  left: -18%;
+  background: radial-gradient(
+    circle,
+    rgba(54, 184, 212, 0.25) 0%,
+    rgba(54, 184, 212, 0.09) 42%,
+    transparent 72%
+  );
+  opacity: 0.72;
+}
+
+.aurora-orb--lavender {
+  width: min(42vw, 540px);
+  height: min(42vw, 540px);
+  top: 30%;
+  left: 35%;
+  background: radial-gradient(
+    circle,
+    rgba(167, 139, 250, 0.16) 0%,
+    transparent 70%
+  );
+  opacity: 0.65;
+}
+
+.aurora-background__grid {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(
+    rgba(167, 139, 250, 0.13) 0.8px,
+    transparent 0.8px
+  );
+  background-size: 36px 36px;
+  opacity: 0.24;
+  mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    rgba(0, 0, 0, 0.6) 50%,
+    transparent 100%
+  );
+}
+
+.aurora-background__vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 25%,
+    rgba(8, 13, 27, 0.12) 100%
+  );
+}
+
+html[data-theme="light"] .aurora-orb {
+  filter: blur(105px);
+}
+
+html[data-theme="light"] .aurora-background__grid {
+  opacity: 0.12;
+}
+
+html[data-theme="light"] .aurora-background__vignette {
+  background: radial-gradient(
+    ellipse at center,
+    transparent 25%,
+    rgba(240, 243, 255, 0.12) 100%
+  );
+}
+
+@media (max-width: 768px) {
+  .aurora-orb--violet {
+    width: 100vw;
+    height: 100vw;
+    right: -42%;
+  }
+
+  .aurora-orb--cyan {
+    width: 85vw;
+    height: 85vw;
+    left: -38%;
+  }
+
+  .aurora-orb--lavender {
+    width: 70vw;
+    height: 70vw;
+    left: 20%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora-orb {
+    will-change: auto;
+  }
 }
