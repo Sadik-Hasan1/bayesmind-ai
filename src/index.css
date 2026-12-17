@@ -1,0 +1,308 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Midnight Aurora Design Tokens ────────────────────────────────────────── */
+:root {
+  /* Backgrounds */
+  --bg-base: #080d1b;
+  --bg-surface: #111b32;
+  --bg-elevated: #162040;
+  --bg-card: rgba(17, 27, 50, 0.7);
+
+  /* Glass */
+  --glass-bg: rgba(255, 255, 255, 0.035);
+  --glass-border: rgba(255, 255, 255, 0.07);
+  --glass-hover: rgba(255, 255, 255, 0.055);
+  --glass-blur: 20px;
+
+  /* Brand */
+  --brand-primary: #7657f6;
+  --brand-cyan: #36b8d4;
+  --brand-lavender: #a78bfa;
+  --brand-primary-15: rgba(118, 87, 246, 0.15);
+  --brand-cyan-15: rgba(54, 184, 212, 0.15);
+
+  /* Semantic */
+  --color-pass: #25c79a;
+  --color-fail: #f0624e;
+  --color-warning: #f0a64b;
+  --color-info: #36b8d4;
+  --color-pass-15: rgba(37, 199, 154, 0.15);
+  --color-fail-15: rgba(240, 98, 78, 0.15);
+
+  /* Text */
+  --text-primary: #e7ecf7;
+  --text-secondary: rgba(231, 236, 247, 0.6);
+  --text-muted: rgba(231, 236, 247, 0.35);
+
+  /* Sidebar */
+  --sidebar-w: 248px;
+}
+/* Theme Configuration */
+
+:root {
+  --sidebar-bg: rgba(11, 16, 32, 0.96);
+  --header-bg: rgba(8, 13, 27, 0.88);
+  --control-bg: rgba(255, 255, 255, 0.04);
+  --dot-grid-color: rgba(118, 87, 246, 0.06);
+  --chart-grid-color: rgba(255, 255, 255, 0.08);
+  --chart-text-color: rgba(231, 236, 247, 0.65);
+  --neutral-border: rgba(255, 255, 255, 0.08);
+}
+
+/* Premium Light Theme */
+
+html[data-theme="light"] {
+  --bg-base: #f5f7ff;
+  --bg-surface: #ffffff;
+  --bg-elevated: #eef1fc;
+  --bg-card: rgba(255, 255, 255, 0.9);
+
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(35, 46, 85, 0.1);
+  --glass-hover: rgba(118, 87, 246, 0.06);
+
+  --brand-primary: #6d4ae8;
+  --brand-cyan: #087f9c;
+  --brand-lavender: #7655cf;
+  --brand-primary-15: rgba(109, 74, 232, 0.1);
+  --brand-cyan-15: rgba(8, 127, 156, 0.1);
+
+  --color-pass: #0f9f75;
+  --color-fail: #d94848;
+  --color-warning: #b7791f;
+  --color-info: #087f9c;
+
+  --color-pass-15: rgba(15, 159, 117, 0.12);
+  --color-fail-15: rgba(217, 72, 72, 0.12);
+
+  --text-primary: #18213a;
+  --text-secondary: rgba(24, 33, 58, 0.72);
+  --text-muted: rgba(24, 33, 58, 0.48);
+
+  --sidebar-bg: rgba(255, 255, 255, 0.94);
+  --header-bg: rgba(245, 247, 255, 0.94);
+  --control-bg: rgba(24, 33, 58, 0.04);
+  --dot-grid-color: rgba(109, 74, 232, 0.055);
+  --chart-grid-color: rgba(24, 33, 58, 0.1);
+  --chart-text-color: rgba(24, 33, 58, 0.7);
+  --neutral-border: rgba(24, 33, 58, 0.1);
+
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+/* ── Reset & Base ──────────────────────────────────────────────────────────── */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  font-family: "Inter", system-ui, sans-serif;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* Subtle dot-grid background */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image: radial-gradient(
+    var(--dot-grid-color) 1px,
+    transparent 1px
+  );
+  background-size: 32px 32px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ── Utility Classes ───────────────────────────────────────────────────────── */
+@layer components {
+  /* Glass card */
+  .glass {
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+  }
+  .glass-hover {
+    transition:
+      background 0.2s,
+      border-color 0.2s,
+      transform 0.2s,
+      box-shadow 0.2s;
+  }
+  .glass-hover:hover {
+    background: var(--glass-hover);
+    border-color: rgba(118, 87, 246, 0.2);
+    box-shadow: 0 8px 32px rgba(118, 87, 246, 0.08);
+  }
+
+  /* Gradient text */
+  .gradient-text {
+    background: linear-gradient(
+      135deg,
+      var(--brand-lavender) 0%,
+      var(--brand-primary) 50%,
+      var(--brand-cyan) 100%
+    );
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  .gradient-text-pass {
+    background: linear-gradient(135deg, #25c79a, #36b8d4);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  .gradient-text-fail {
+    background: linear-gradient(135deg, #f0624e, #f0a64b);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  /* Headings use Space Grotesk */
+  .heading {
+    font-family: "Space Grotesk", sans-serif;
+  }
+
+  /* Mono values */
+  .mono {
+    font-family: "JetBrains Mono", monospace;
+  }
+
+  /* Glows */
+  .glow-primary {
+    box-shadow: 0 0 32px rgba(118, 87, 246, 0.2);
+  }
+  .glow-pass {
+    box-shadow: 0 0 24px rgba(37, 199, 154, 0.2);
+  }
+  .glow-fail {
+    box-shadow: 0 0 24px rgba(240, 98, 78, 0.2);
+  }
+
+  /* Section wrapper */
+  .section-wrap {
+    @apply px-6 py-8 max-w-6xl mx-auto;
+  }
+
+  /* Toggle button pair */
+  .toggle-btn {
+    @apply px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 cursor-pointer;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid transparent;
+  }
+  .toggle-btn.active {
+    background: var(--brand-primary-15);
+    border-color: rgba(118, 87, 246, 0.4);
+    color: var(--text-primary);
+  }
+  .toggle-btn:hover:not(.active) {
+    background: var(--glass-hover);
+    color: var(--text-primary);
+  }
+
+  /* Stat card */
+  .stat-card {
+    @apply glass rounded-2xl p-5 glass-hover;
+  }
+
+  /* Code block */
+  .code-val {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 0.8rem;
+    color: var(--brand-lavender);
+  }
+}
+
+/* ── Scrollbar ─────────────────────────────────────────────────────────────── */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(118, 87, 246, 0.3);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(118, 87, 246, 0.5);
+}
+
+/* ── ReactFlow overrides ───────────────────────────────────────────────────── */
+.react-flow__background {
+  background: transparent !important;
+}
+.react-flow__edge-path {
+  stroke: rgba(118, 87, 246, 0.5) !important;
+  stroke-width: 2px;
+}
+.react-flow__edge-path.animated {
+  stroke-dasharray: 6;
+  animation: dash 1.5s linear infinite;
+}
+@keyframes dash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+.react-flow__controls {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 10px !important;
+}
+.react-flow__controls-button {
+  background: transparent !important;
+  border: none !important;
+  color: var(--text-secondary) !important;
+}
+.react-flow__controls-button svg {
+  fill: currentColor !important;
+}
+
+/* ── Recharts ──────────────────────────────────────────────────────────────── */
+.recharts-tooltip-wrapper .recharts-default-tooltip {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 10px !important;
+  color: var(--text-primary) !important;
+}
+
+/* ── Transition helpers ────────────────────────────────────────────────────── */
+.fade-in {
+  animation: fadeIn 0.3s ease;
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ── Progress bar animation ────────────────────────────────────────────────── */
+.prob-bar {
+  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}

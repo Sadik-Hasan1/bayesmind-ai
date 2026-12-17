@@ -1,0 +1,278 @@
+import { lazy, Suspense, useEffect, useState } from "react";
+
+import { Menu, Brain, Sun, Moon } from "lucide-react";
+
+import { Sidebar } from "./components/layout/Sidebar.tsx";
+import { LandingPage } from "./components/sections/LandingPage.tsx";
+import { useInference } from "./hooks/useInference.ts";
+
+// Lazy-loaded dashboard sections
+const OverviewSection = lazy(() =>
+  import("./components/sections/OverviewSection.tsx").then((module) => ({
+    default: module.OverviewSection,
+  })),
+);
+
+const PredictionSection = lazy(() =>
+  import("./components/sections/PredictionSection.tsx").then((module) => ({
+    default: module.PredictionSection,
+  })),
+);
+
+const NetworkSection = lazy(() =>
+  import("./components/sections/NetworkSection.tsx").then((module) => ({
+    default: module.NetworkSection,
+  })),
+);
+
+const InferenceComparisonSection = lazy(() =>
+  import("./components/sections/InferenceComparisonSection.tsx").then(
+    (module) => ({
+      default: module.InferenceComparisonSection,
+    }),
+  ),
+);
+
+const AboutSection = lazy(() =>
+  import("./components/sections/AboutSection.tsx").then((module) => ({
+    default: module.AboutSection,
+  })),
+);
+
+export type PageId =
+  | "overview"
+  | "prediction"
+  | "network"
+  | "comparison"
+  | "about";
+
+// Loading indicator
+function SectionLoading() {
+  return (
+    <div
+      className="section-wrap min-h-[300px] flex items-center justify-center"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="flex flex-col items-center gap-3">
+        <div
+          className="w-9 h-9 rounded-full border-2 border-transparent animate-spin"
+          style={{
+            borderTopColor: "var(--brand-primary)",
+            borderRightColor: "var(--brand-cyan)",
+          }}
+        />
+        <span className="text-sm" style={{ color: "var(--text-secondary)" }}>
+          Loading dashboard section...
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [activePage, setActivePage] = useState<PageId>("overview");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [showLandingPage, setShowLandingPage] = useState(true);
+
+  // Theme configuration
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    try {
+      const savedTheme =
+        typeof window !== "undefined"
+          ? window.localStorage?.getItem("bayesmind-theme")
+          : null;
+
+      return savedTheme === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  // Apply and persist selected theme
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage?.setItem("bayesmind-theme", theme);
+      }
+    } catch {
+      // Storage may be unavailable in test environments.
+    }
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((current) => (current === "dark" ? "light" : "dark"));
+  };
+
+  // Existing Bayesian inference engine
+  const {
+    inputs,
+    setInputs,
+    sampleSize,
+    setSampleSize,
+    seed,
+    resampleWithNewSeed,
+    result,
+    runInference,
+    passProb,
+    failProb,
+    outcome,
+    sensitivity,
+  } = useInference();
+
+  // Landing Page
+  if (showLandingPage) {
+    return (
+      <LandingPage
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onLaunchDemo={() => setShowLandingPage(false)}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row relative">
+      {/* Ambient Aurora Effects */}
+      <div
+        className="fixed top-[-140px] right-[-100px] w-[420px] h-[420px] rounded-full pointer-events-none opacity-25 blur-[120px] z-0"
+        style={{
+          background:
+            "radial-gradient(circle, var(--brand-primary) 0%, transparent 70%)",
+        }}
+      />
+
+      <div
+        className="fixed bottom-[-120px] left-[180px] w-[360px] h-[360px] rounded-full pointer-events-none opacity-20 blur-[120px] z-0"
+        style={{
+          background:
+            "radial-gradient(circle, var(--brand-cyan) 0%, transparent 70%)",
+        }}
+      />
+
+      {/* Navigation Sidebar */}
+      <Sidebar
+        activePage={activePage}
+        onNavigate={setActivePage}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onGoHome={() => {
+          setActivePage("overview");
+          setShowLandingPage(true);
+        }}
+      />
+
+      {/* Mobile Header */}
+      <header
+        className="lg:hidden sticky top-0 z-20 flex items-center justify-between px-4 py-3 border-b backdrop-blur-xl"
+        style={{
+          background: "var(--header-bg)",
+          borderColor: "var(--glass-border)",
+        }}
+      >
+        <div className="flex items-center gap-2.5">
+          <div
+            className="w-8 h-8 rounded-lg flex items-center justify-center"
+            style={{
+              background:
+                "linear-gradient(135deg, var(--brand-primary), var(--brand-cyan))",
+            }}
+          >
+            <Brain size={16} color="white" />
+          </div>
+
+          <span
+            className="heading font-bold text-sm"
+            style={{ color: "var(--text-primary)" }}
+          >
+            BayesMind AI
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="p-2 rounded-lg"
+            style={{
+              background: "var(--control-bg)",
+              border: "1px solid var(--glass-border)",
+              color: "var(--text-primary)",
+            }}
+            aria-label={
+              theme === "dark"
+                ? "Switch to light theme"
+                : "Switch to dark theme"
+            }
+          >
+            {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className="p-2 rounded-lg"
+            style={{
+              background: "var(--control-bg)",
+              border: "1px solid var(--glass-border)",
+              color: "var(--text-primary)",
+            }}
+            aria-label="Open navigation"
+          >
+            <Menu size={18} />
+          </button>
+        </div>
+      </header>
+
+      {/* Dashboard Content */}
+      <main className="flex-1 min-w-0 relative z-10 lg:pl-[var(--sidebar-w)]">
+        <Suspense fallback={<SectionLoading />}>
+          {activePage === "overview" && (
+            <OverviewSection
+              result={result}
+              inputs={inputs}
+              passProb={passProb}
+              failProb={failProb}
+              outcome={outcome}
+              onNavigate={setActivePage}
+            />
+          )}
+
+          {activePage === "prediction" && (
+            <PredictionSection
+              inputs={inputs}
+              setInputs={setInputs}
+              result={result}
+              passProb={passProb}
+              failProb={failProb}
+              outcome={outcome}
+              sensitivity={sensitivity}
+              onRun={runInference}
+            />
+          )}
+
+          {activePage === "network" && (
+            <NetworkSection inputs={inputs} result={result} />
+          )}
+
+          {activePage === "comparison" && (
+            <InferenceComparisonSection
+              result={result}
+              sampleSize={sampleSize}
+              setSampleSize={setSampleSize}
+              seed={seed}
+              onResampleSeed={resampleWithNewSeed}
+              onRun={runInference}
+            />
+          )}
+
+          {activePage === "about" && <AboutSection />}
+        </Suspense>
+      </main>
+    </div>
+  );
+}
