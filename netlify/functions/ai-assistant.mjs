@@ -52,7 +52,7 @@ ${message}
 
     if (!response.ok) {
       console.error("Gemini API error:", data);
-      return Response.json({ error: "Gemini API request failed" }, { status: 502 });
+      return Response.json({ error: "Gemini API request failed", providerStatus: response.status, providerMessage: data?.error?.message || "No provider message" }, { status: 502 });
     }
 
     const answer = data.candidates?.[0]?.content?.parts
