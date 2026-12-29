@@ -1,3 +1,4 @@
+
 import { lazy, Suspense, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Menu, Brain, Sun, Moon } from "lucide-react";
@@ -5,6 +6,7 @@ import { Menu, Brain, Sun, Moon } from "lucide-react";
 import { Sidebar } from "./components/layout/Sidebar.tsx";
 import { LandingPage } from "./components/sections/LandingPage.tsx";
 import { AuroraBackground } from "./components/ui/AuroraBackground.tsx";
+import { AIAssistant } from "./components/ui/AIAssistant.tsx";
 import { useInference } from "./hooks/useInference.ts";
 
 // Lazy-loaded dashboard sections
@@ -146,6 +148,21 @@ export default function App() {
     outcome,
     sensitivity,
   } = useInference();
+
+  // Context provided to the Gemini AI Assistant
+  const aiContext = {
+    currentInputs: inputs,
+    evidence,
+    exactInference: result.exact,
+    approximateInference: result.approximate,
+    comparison: result.comparison,
+    passProbability: passProb,
+    failProbability: failProb,
+    predictedOutcome: outcome,
+    sampleSize,
+    randomSeed: seed,
+    sensitivity,
+  };
 
   // Landing Page
   if (showLandingPage) {
@@ -313,6 +330,9 @@ export default function App() {
           </AnimatePresence>
         </Suspense>
       </main>
+
+      {/* Gemini AI Assistant */}
+      <AIAssistant context={aiContext} />
     </div>
   );
 }
