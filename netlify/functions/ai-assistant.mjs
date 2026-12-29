@@ -42,6 +42,7 @@ ${message}
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey
         },
+        signal: AbortSignal.timeout(15000),
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }]
         })
@@ -62,6 +63,6 @@ ${message}
     return Response.json({ answer: answer || "No response generated." });
   } catch (error) {
     console.error(error);
-    return Response.json({ error: "Internal server error" }, { status: 500 });
+    return Response.json({ error: error.name === "TimeoutError" ? "Gemini API timed out after 15 seconds" : error.message }, { status: 500 });
   }
 };
